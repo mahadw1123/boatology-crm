@@ -9,6 +9,27 @@ import { isFinanceStaff } from "../_core/permissions";
 import { ENV } from "../_core/env";
 import { createInvoiceWithGeneratedNumber, emailErrorMessage, formatSequenceNumber, logAudit, logCreateAudit, logCustomerEmail, nextSequenceFor, safeDeleteMessage, technicianAssignedJobs, technicianCanAccessQuote } from "./_shared";
 
+/**
+ * When a quote is sent, its date becomes the send date (not the day the draft was
+ * first made). If the "valid until" date was never changed by hand, it moves by the
+ * same number of days so the customer still gets the original validity window.
+ */
+function expiryShiftedForSend(quote: { createdAt: string; expiryDate?: string | null; sentAt?: string | null }, requestedExpiry?: string): string | undefined {
+  if (quote.sentAt || !quote.expiryDate) return undefined;
+  if (requestedExpiry !== undefined && requestedExpiry !== quote.expiryDate) return undefined;
+  const created = new Date(quote.createdAt);
+  const expiry = new Date(`${quote.expiryDate}T00:00:00`);
+  if (Number.isNaN(created.getTime()) || Number.isNaN(expiry.getTime())) return undefined;
+  const createdDay = new Date(created.getFullYear(), created.getMonth(), created.getDate());
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const shiftDays = Math.round((today.getTime() - createdDay.getTime()) / 86400000);
+  if (shiftDays <= 0) return undefined;
+  expiry.setDate(expiry.getDate() + shiftDays);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${expiry.getFullYear()}-${pad(expiry.getMonth() + 1)}-${pad(expiry.getDate())}`;
+}
+
 function customerQuoteView<T extends NonNullable<Awaited<ReturnType<typeof db.getQuoteById>>>>(quote: T) {
   return {
     ...quote,
@@ -663,6 +684,10 @@ export const quotesRouter = router({
 
           // Sending is transactional from the CRM's perspective: the quote is
           // only marked sent after Resend confirms acceptance.
+          if (data.status === "sent") {
+            const shifted = expiryShiftedForSend(existingQuote, data.expiryDate);
+            if (shifted) patch.expiryDate = shifted;
+          }
           if (data.status === "sent" && data.sendWithoutEmail) {
             if (Object.keys(patch).length > 0) await db.updateQuote(id, patch);
             await db.updateQuote(id, {

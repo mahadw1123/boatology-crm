@@ -738,7 +738,8 @@ app.get("/api/quotes/:id/pdf", async (req, res) => {
   doc.fontSize(10).fillColor("#333");
   doc.text(`Customer: ${customer?.name || "—"}`);
   if (vessel) doc.text(`Vessel: ${vessel.name}`);
-  doc.text(`Date: ${new Date(quote.createdAt).toLocaleDateString("en-AU")}`);
+  // A quote's date is the day it is sent; drafts show today's date because that is when they will go out.
+  doc.text(`Date: ${new Date(quote.sentAt || new Date()).toLocaleDateString("en-AU")}`);
   if (quote.expiryDate) doc.text(`Valid until: ${new Date(quote.expiryDate).toLocaleDateString("en-AU")}`);
   doc.text(`Payment terms: ${quote.paymentTermsDays ? `Net ${quote.paymentTermsDays} days` : "Due on receipt"}`);
   doc.moveDown(1);
@@ -853,6 +854,12 @@ app.get("/api/invoices/:id/pdf", async (req, res) => {
   doc.text(`Bill to: ${customer?.name || "-"}`);
   if (vessel) doc.text(`Vessel: ${vessel.name}`);
   doc.text(`Invoice date: ${new Date(invoice.sentAt || invoice.createdAt).toLocaleDateString("en-AU")}`);
+  const invoiceDate = new Date(invoice.sentAt || invoice.createdAt);
+  const termsQuote = invoice.quoteId ? await db.getQuoteById(invoice.quoteId) : null;
+  const termsDays = termsQuote?.paymentTermsDays ?? 7;
+  const dueDate = new Date(invoiceDate);
+  dueDate.setDate(dueDate.getDate() + termsDays);
+  doc.text(`Due date: ${termsDays > 0 ? dueDate.toLocaleDateString("en-AU") : "Due on receipt"}`);
   doc.text(`Status: ${invoice.status === "paid" ? "Paid" : invoice.status === "draft" ? "Draft" : "Payment due"}`);
   doc.moveDown(1);
 
@@ -922,8 +929,9 @@ app.get("/api/invoices/:id/pdf", async (req, res) => {
     doc.fontSize(10).fillColor("#0B2341").text("Payment details", 50);
     doc.fillColor("#333").fontSize(9);
     doc.text("Payment methods: Bank transfer, Credit card");
-    doc.text("Boatology Marine Services");
-    doc.text("BSB: 067-873   Account: 2218 6022");
+    doc.text("Account name: Boatology Marine Services");
+    doc.text("BSB: 067-873   Account number: 2218 6022");
+    doc.text(`Payment due by: ${termsDays > 0 ? dueDate.toLocaleDateString("en-AU") : "on receipt"}`);
     doc.text("Please email your payment receipt to marineservices@boatology.com.au");
   }
   doc.end();
