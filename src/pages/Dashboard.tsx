@@ -185,9 +185,9 @@ export default function Dashboard() {
   const goJobsFiltered = () => navigate("/jobs");
 
   return (
-    <div ref={todaySectionRef} className="min-h-[calc(100vh-4rem)]">
-      <div className="border-b border-border bg-white">
-        <div className="mx-auto max-w-[1500px] px-4 py-2 sm:px-6">
+    <div ref={todaySectionRef} className="min-h-[calc(100vh-4rem)] lg:flex lg:h-[calc(100vh-4rem)] lg:flex-col lg:overflow-hidden">
+      <div className="border-b border-border bg-white lg:shrink-0">
+        <div className="w-full px-4 py-2 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-baseline gap-x-4">
               <h1 className="text-xl font-semibold tracking-tight text-navy">Dashboard</h1>
@@ -215,9 +215,9 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="mx-auto max-w-[1500px] px-4 py-3 sm:px-6">
+      <div className="flex w-full flex-col px-4 py-3 sm:px-6 lg:min-h-0 lg:flex-1">
         {/* Headline numbers */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:shrink-0 lg:grid-cols-4">
           <KpiTile label="Working now" value={activeNowQuery.isLoading ? "—" : clockedIn.length} onClick={() => navigate("/time-tracking")} />
           <KpiTile label="Jobs this week" value={board ? board.counts.jobsThisWeek : "—"} onClick={() => navigate("/jobs")} />
           <KpiTile
@@ -234,9 +234,9 @@ export default function Dashboard() {
           />
         </div>
 
-        <div className="mt-3 grid gap-3 lg:grid-cols-4">
+        <div className="mt-3 grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
           {/* Today's agenda: biggest panel, two columns by two rows */}
-          <div className="lg:col-span-2 lg:row-span-2 [&>div]:h-full">
+          <div className="lg:col-span-2 lg:row-span-2 lg:min-h-0 [&>div]:h-full">
             <DailyAgendaPanel />
           </div>
 
@@ -297,7 +297,7 @@ export default function Dashboard() {
                     key={m.id}
                     type="button"
                     onClick={(e) => { e.stopPropagation(); navigate(`/jobs/${m.id}`); }}
-                    className="grid w-full grid-cols-[1.6fr_1fr_0.8fr_1fr_28px] items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50"
+                    className="grid w-full grid-cols-[1.6fr_1fr_0.8fr_1fr_28px] items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-slate-50 xl:text-sm"
                   >
                     <span className="truncate font-medium text-slate-900">{m.jobNumber}{m.boat ? ` · ${m.boat}` : ""}</span>
                     <span className="truncate text-slate-500">{m.who.length ? m.who.join(", ") : "Unassigned"}</span>
@@ -320,7 +320,7 @@ export default function Dashboard() {
             ) : board.timeline.technicians.length === 0 ? (
               <p className="text-xs text-slate-500">No technicians yet.</p>
             ) : (
-              <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] gap-0.5 text-[10px]">
+              <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] gap-0.5 text-[10px] xl:text-xs">
                 <div />
                 {board.timeline.days.map((d) => (
                   <div key={d} className={`text-center ${d === today ? "font-semibold text-blue-700" : "text-slate-500"}`}>
@@ -397,12 +397,12 @@ function timeAgo(iso: string) {
 
 function Panel({ title, badge, onClick, className = "", children }: { title: string; badge?: string; onClick?: () => void; className?: string; children: React.ReactNode }) {
   return (
-    <Card className={`${onClick ? "cursor-pointer transition-shadow hover:shadow-cardHover" : ""} ${className}`} onClick={onClick}>
-      <div className="flex items-center justify-between px-3 pb-1 pt-2">
-        <h2 className="text-xs font-semibold text-slate-700">{title}</h2>
+    <Card className={`${onClick ? "cursor-pointer transition-shadow hover:shadow-cardHover" : ""} lg:flex lg:h-full lg:min-h-0 lg:flex-col ${className}`} onClick={onClick}>
+      <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2">
+        <h2 className="text-xs font-semibold text-slate-700 xl:text-sm">{title}</h2>
         {badge ? <span className="rounded-full bg-slate-100 px-2 text-[11px] text-slate-600">{badge}</span> : null}
       </div>
-      <div className="px-3 pb-2">{children}</div>
+      <div className="px-3 pb-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{children}</div>
     </Card>
   );
 }
@@ -413,7 +413,7 @@ function CountRow({ label, value, tone, onClick }: { label: string; value: numbe
     <button
       type="button"
       onClick={(e) => { e.stopPropagation(); onClick?.(); }}
-      className="flex w-full items-center justify-between rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50"
+      className="flex w-full items-center justify-between rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50 xl:py-1 xl:text-sm"
     >
       <span className="truncate text-slate-600">{label}</span>
       <span className={`ml-2 shrink-0 font-semibold ${color}`}>{value}</span>
@@ -425,8 +425,8 @@ function KpiTile({ label, value, extra, tone, onClick }: { label: string; value:
   return (
     <Card className="cursor-pointer transition-shadow hover:shadow-cardHover" onClick={onClick}>
       <div className="relative px-3 py-2">
-        <p className="text-xs text-slate-500">{label}</p>
-        <p className={`text-xl font-semibold ${tone === "warn" ? "text-amber-600" : "text-slate-900"}`}>{value}</p>
+        <p className="text-xs text-slate-500 xl:text-sm">{label}</p>
+        <p className={`text-xl font-semibold xl:text-2xl ${tone === "warn" ? "text-amber-600" : "text-slate-900"}`}>{value}</p>
         {extra ? <div className="absolute bottom-2 right-3">{extra}</div> : null}
       </div>
     </Card>
@@ -711,9 +711,9 @@ function DailyAgendaPanel() {
 
   return (
     <>
-      <Card className="h-full">
+      <Card className="flex h-full min-h-0 flex-col">
         <button
-          className="w-full border-b border-slate-200 px-4 py-2.5 text-left hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-transparent"
+          className="w-full shrink-0 border-b border-slate-200 px-4 py-2.5 text-left hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-transparent"
           onClick={() => setViewAllOpen(true)}
           disabled={items.length === 0}
         >
@@ -726,7 +726,7 @@ function DailyAgendaPanel() {
             )}
           </div>
         </button>
-        <div className="max-h-40 overflow-y-auto p-2">
+        <div className="max-h-40 overflow-y-auto p-2 lg:max-h-none lg:min-h-0 lg:flex-1">
           {items.length === 0 ? (
             <div className="p-4 text-center text-sm text-slate-500">
               No items require attention.
