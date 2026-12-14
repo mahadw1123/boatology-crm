@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from "react";
+import { WorkingNowCard } from "@/components/WorkingNowCard";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -141,19 +142,61 @@ export default function Dashboard() {
     return { assigned, unassigned, total: open.length };
   }, [staffTasksQuery.data]);
 
-  const isLoading = quoteStatsQuery.isLoading || jobStatsQuery.isLoading;
+  const boardQuery = trpc.analytics.dashboardBoard.useQuery();
+  const summaryQuery = trpc.analytics.weeklyOperationsSummary.useQuery();
+  const activeNowQuery = trpc.timeEntries.activeNow.useQuery(undefined, { refetchInterval: 30_000 });
+  const auditQuery = trpc.administration.auditLog.useQuery(undefined, { enabled: user?.role === "admin" });
+
+  const board = boardQuery.data;
+  const summary = summaryQuery.data;
+  const clockedIn = activeNowQuery.data || [];
+  const clockedInIds = new Set(clockedIn.map((r: any) => r.employeeId));
+  const today = todayISO();
+
+  const jobCounts = useMemo(() => {
+    const jobs = (jobsQuery.data || []) as any[];
+    return {
+      scheduled: jobs.filter((j) => j.status === "created" || j.status === "scheduled").length,
+      inProgress: jobs.filter((j) => j.status === "in_progress").length,
+      waiting: jobs.filter((j) => j.status === "waiting_customer" || j.status === "waiting_parts").length,
+      completed: jobs.filter((j) => j.status === "completed").length,
+    };
+  }, [jobsQuery.data]);
+
+  const overdueInvoices = useMemo(() => {
+    const cutoff = Date.now() - 14 * 86400000;
+    const list = (invoicesQuery.data || []).filter((i: any) => i.status === "sent" && i.sentAt && Date.parse(i.sentAt) < cutoff);
+    return { count: list.length, total: list.reduce((sum: number, i: any) => sum + (i.totalDue || 0), 0) };
+  }, [invoicesQuery.data]);
+
+  const draftTotal = summary?.draftInvoicesAmount ?? 0;
+  const owedTotal = (summary?.invoicesOutstandingAmount ?? 0) + (summary?.depositsOutstandingAmount ?? 0);
+  const moneyTotal = draftTotal + owedTotal + invoiceStats.paidTotal;
 
   const scrollToToday = () => {
     todaySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const forecast = weatherQuery.data;
+  const weatherText = forecast && forecast[0]
+    ? `${Math.round(forecast[0].tempMaxC)}°/${Math.round(forecast[0].tempMinC)}° today, ${forecast[0].rainChancePercent}% rain${forecast[1] ? ` · tomorrow ${Math.round(forecast[1].tempMaxC)}°/${Math.round(forecast[1].tempMinC)}°, ${forecast[1].rainChancePercent}%` : ""}`
+    : "";
+
+  const goJobsFiltered = () => navigate("/jobs");
+
   return (
-    <div className="min-h-[calc(100vh-4rem)]">
-      {/* Header */}
+    <div ref={todaySectionRef} className="min-h-[calc(100vh-4rem)]">
       <div className="border-b border-border bg-white">
-        <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 sm:py-4">
+        <div className="mx-auto max-w-[1500px] px-4 py-2 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight text-navy">Dashboard</h1>
+            <div className="flex flex-wrap items-baseline gap-x-4">
+              <h1 className="text-xl font-semibold tracking-tight text-navy">Dashboard</h1>
+              {weatherText && (
+                <button type="button" className="text-xs text-slate-500 hover:underline" onClick={() => navigate("/calendar")}>
+                  {weatherText}
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => setQuoteDialogOpen(true)}>
                 <FileText className="mr-1.5 h-4 w-4" />
@@ -172,266 +215,290 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Main Content */}
-      <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 sm:py-4">
-        {/* Today's Agenda + role focus, side by side to save vertical space */}
-        <div className="grid gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-1">
+      <div className="mx-auto max-w-[1500px] px-4 py-3 sm:px-6">
+        {/* Headline numbers */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <KpiTile label="Working now" value={activeNowQuery.isLoading ? "—" : clockedIn.length} onClick={() => navigate("/time-tracking")} />
+          <KpiTile label="Jobs this week" value={board ? board.counts.jobsThisWeek : "—"} onClick={() => navigate("/jobs")} />
+          <KpiTile
+            label="Paid this month"
+            value={invoicesQuery.isLoading ? "—" : `$${invoiceStats.paidTotal.toFixed(0)}`}
+            onClick={() => navigate("/invoices")}
+            extra={board ? <PaidBars months={board.paidByMonth} /> : null}
+          />
+          <KpiTile
+            label="Unassigned tasks"
+            value={staffTasksQuery.isLoading ? "—" : taskCentreStats.unassigned}
+            tone={taskCentreStats.unassigned > 0 ? "warn" : undefined}
+            onClick={() => navigate("/task-centre")}
+          />
+        </div>
+
+        <div className="mt-3 grid gap-3 lg:grid-cols-4">
+          {/* Today's agenda: biggest panel, two columns by two rows */}
+          <div className="lg:col-span-2 lg:row-span-2 [&>div]:h-full">
             <DailyAgendaPanel />
           </div>
-          <div className="lg:col-span-2">
-            <RoleFocusPanel role={user?.role} />
-          </div>
-        </div>
 
-        {/* At a glance */}
-        <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <div className="flex items-center gap-3 p-4">
-              <JobsRing percent={jobWindow.ringPercent} total={jobWindow.upcoming.length} />
-              <div>
-                <p className="text-sm font-medium text-slate-600">Jobs — Next 7 Days</p>
-                <p className="mt-1 text-xs text-slate-500">{jobWindow.scheduledInWindow} scheduled</p>
-                <p className="text-xs text-slate-500">{jobWindow.inProgressInWindow} in progress</p>
-                <p className="text-xs text-emerald-600">{jobWindow.completedInWindow} completed</p>
-              </div>
-            </div>
-          </Card>
+          <Panel title="Job progress" badge={`${jobCounts.inProgress} active`} onClick={() => navigate("/jobs")}>
+            <CountRow label="Scheduled" value={jobCounts.scheduled} onClick={goJobsFiltered} />
+            <CountRow label="In progress" value={jobCounts.inProgress} onClick={goJobsFiltered} />
+            <CountRow label="Waiting" value={jobCounts.waiting} onClick={goJobsFiltered} />
+            <CountRow label="Confirm finished" value={board?.counts.awaitingConfirmation ?? "—"} tone={board && board.counts.awaitingConfirmation > 0 ? "warn" : undefined} onClick={goJobsFiltered} />
+            <CountRow label="Completed" value={jobCounts.completed} onClick={goJobsFiltered} />
+          </Panel>
 
-          <Card
-            className="cursor-pointer transition-shadow hover:shadow-cardHover"
-            onClick={() => navigate("/invoices")}
-          >
-            <div className="p-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="text-sm font-medium text-slate-600">Open Invoices</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {invoicesQuery.isLoading ? "—" : `$${invoiceStats.openTotal.toFixed(2)}`}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">{invoiceStats.open.length} awaiting payment</p>
-                </div>
-                <div className="rounded-lg bg-amber-50 p-2.5">
-                  <Receipt className="h-5 w-5 text-amber-600" />
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          <Card
-            className="cursor-pointer transition-shadow hover:shadow-cardHover"
-            onClick={() => navigate("/invoices")}
-          >
-            <div className="p-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="text-sm font-medium text-slate-600">Paid This Month</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {invoicesQuery.isLoading ? "—" : `$${invoiceStats.paidTotal.toFixed(2)}`}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">{invoiceStats.paidThisMonthCount} {invoiceStats.paidThisMonthCount === 1 ? "invoice" : "invoices"}</p>
-                </div>
-                <div className="rounded-lg bg-emerald-50 p-2.5">
-                  <DollarSign className="h-5 w-5 text-emerald-600" />
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          <WeatherCard days={weatherQuery.data} isLoading={weatherQuery.isLoading} />
-        </div>
-
-        {/* Next job + this period status */}
-        <div className="mt-4 grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-1">
-            <div className="border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-semibold text-slate-900">Next Job</h2>
-            </div>
-            <div className="p-4">
-              {jobsQuery.isLoading ? (
-                <p className="text-sm text-slate-500">Loading...</p>
-              ) : !jobWindow.nextJob ? (
-                <p className="text-sm text-slate-500">No items scheduled.</p>
-              ) : (
-                <button
-                  className="w-full text-left"
-                  onClick={() => navigate(`/jobs/${jobWindow.nextJob.id}`)}
-                >
-                  <p className="text-sm font-medium text-slate-900">{getDisplayName(jobWindow.nextJob)}</p>
-                  <p className="mt-1 truncate text-xs text-slate-500">
-                    {jobWindow.nextJob.description || "No description"}
-                  </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <Badge className={PRIORITY_COLORS[jobWindow.nextJob.priority || "medium"]}>
-                      {jobWindow.nextJob.priority || "medium"}
-                    </Badge>
-                    <span className="text-xs text-slate-500">
-                      Due{" "}
-                      {new Date(jobWindow.nextJob.dueDate as string).toLocaleDateString("en-AU", {
-                        weekday: "short",
-                        month: "short",
-                        day: "numeric",
-                      })}
-                    </span>
-                  </div>
-                </button>
+          <Panel title="Money" badge={`$${moneyTotal.toFixed(0)}`} onClick={() => navigate("/invoices")}>
+            <div className="mb-1.5 mt-0.5 flex h-1.5 overflow-hidden rounded-full bg-slate-100">
+              {moneyTotal > 0 && (
+                <>
+                  <div style={{ width: `${(draftTotal / moneyTotal) * 100}%` }} className="bg-amber-400" />
+                  <div style={{ width: `${(owedTotal / moneyTotal) * 100}%` }} className="bg-blue-400" />
+                  <div style={{ width: `${(invoiceStats.paidTotal / moneyTotal) * 100}%` }} className="bg-emerald-500" />
+                </>
               )}
             </div>
-          </Card>
+            <CountRow label="Draft, not sent" value={`$${draftTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
+            <CountRow label="Owed to us" value={`$${owedTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
+            <CountRow label="Paid this month" value={`$${invoiceStats.paidTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
+            <CountRow label="Overdue" value={`$${overdueInvoices.total.toFixed(0)}`} tone={overdueInvoices.count > 0 ? "bad" : undefined} onClick={() => navigate("/invoices")} />
+          </Panel>
 
-          <Card className="lg:col-span-2">
-            <div className="border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-semibold text-slate-900">This Period</h2>
-            </div>
-            <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4">
-              <StatTile label="Scheduled" value={jobWindow.scheduledNow} color="text-slate-900" />
-              <StatTile label="In Progress" value={jobWindow.inProgressNow} color="text-orange-600" />
-              <StatTile label="Closed This Month" value={jobWindow.closedThisMonth} color="text-emerald-600" />
-              <StatTile
-                label="Quotes Accepted"
-                value={isLoading ? "—" : stats.quotes.accepted}
-                sub={`${stats.quotes.acceptanceRate}% rate`}
-                color="text-blue-600"
-              />
-            </div>
-          </Card>
-        </div>
+          <Panel title="Task centre" badge={`${taskCentreStats.total} open`} onClick={() => navigate("/task-centre")}>
+            <CountRow label="Unassigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.unassigned} tone={taskCentreStats.unassigned > 0 ? "warn" : undefined} onClick={() => navigate("/task-centre")} />
+            <CountRow label="Assigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.assigned} onClick={() => navigate("/task-centre")} />
+          </Panel>
 
-        {/* Technician job completion + Task Centre */}
-        <div className="mt-4 grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
-            <div className="border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-semibold text-slate-900">Technician Job Completion</h2>
-            </div>
-            <div className="flex flex-wrap gap-4 p-4">
-              {techJobCountsQuery.isLoading ? (
-                <p className="text-sm text-slate-500">Loading...</p>
-              ) : technicianProgress.length === 0 ? (
-                <p className="text-sm text-slate-500">No technicians yet.</p>
-              ) : (
-                technicianProgress.map((t) => (
+          <Panel title="Team" badge={`${summary?.techniciansAvailable ?? "—"} free`} onClick={() => navigate("/employees")}>
+            {(techJobCountsQuery.data || []).length === 0 ? (
+              <p className="text-xs text-slate-500">No technicians yet.</p>
+            ) : (
+              (techJobCountsQuery.data || []).slice(0, 5).map((emp: any) => (
+                <CountRow
+                  key={emp.id}
+                  label={emp.name}
+                  value={clockedInIds.has(emp.id) ? "Working" : emp.activeJobCount > 0 ? "Has jobs" : "Free"}
+                  onClick={() => navigate("/employees")}
+                />
+              ))
+            )}
+          </Panel>
+
+          {/* Milestones: every open job, who, due date, status, progress */}
+          <Panel className="lg:col-span-2" title="Milestones" badge="all jobs" onClick={() => navigate("/jobs")}>
+            {!board ? (
+              <p className="text-xs text-slate-500">Loading…</p>
+            ) : board.milestones.length === 0 ? (
+              <p className="text-xs text-slate-500">No open jobs.</p>
+            ) : (
+              <div className="space-y-0.5">
+                {board.milestones.slice(0, 5).map((m) => (
                   <button
-                    key={t.id}
-                    className="flex items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-slate-50"
-                    onClick={() => navigate("/employees")}
-                    title={`${t.completed} completed (30d) / ${t.active} active`}
+                    key={m.id}
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); navigate(`/jobs/${m.id}`); }}
+                    className="grid w-full grid-cols-[1.6fr_1fr_0.8fr_1fr_28px] items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50"
                   >
+                    <span className="truncate font-medium text-slate-900">{m.jobNumber}{m.boat ? ` · ${m.boat}` : ""}</span>
+                    <span className="truncate text-slate-500">{m.who.length ? m.who.join(", ") : "Unassigned"}</span>
+                    <span className="text-slate-500">{m.dueDate ? new Date(m.dueDate).toLocaleDateString("en-AU", { day: "numeric", month: "short" }) : "No date"}</span>
+                    <span><StatusPill status={m.workFinished ? "confirm" : m.status} /></span>
+                    <ProgressPie percent={m.progress} status={m.status} />
+                  </button>
+                ))}
+                {board.milestones.length > 5 && (
+                  <p className="px-1 pt-1 text-[11px] text-slate-400">+{board.milestones.length - 5} more on the Jobs page</p>
+                )}
+              </div>
+            )}
+          </Panel>
+
+          {/* Timeline: next 7 days per technician */}
+          <Panel className="lg:col-span-2" title="Timeline, next 7 days" badge={board ? `${board.timeline.entries.length} booked` : ""} onClick={() => navigate("/calendar")}>
+            {!board ? (
+              <p className="text-xs text-slate-500">Loading…</p>
+            ) : board.timeline.technicians.length === 0 ? (
+              <p className="text-xs text-slate-500">No technicians yet.</p>
+            ) : (
+              <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] gap-0.5 text-[10px]">
+                <div />
+                {board.timeline.days.map((d) => (
+                  <div key={d} className={`text-center ${d === today ? "font-semibold text-blue-700" : "text-slate-500"}`}>
+                    {new Date(d + "T12:00:00").toLocaleDateString("en-AU", { weekday: "short" })}
+                  </div>
+                ))}
+                {board.timeline.technicians.slice(0, 6).map((tech) => (
+                  <TimelineRow key={tech.id} tech={tech} days={board.timeline.days} entries={board.timeline.entries.filter((e) => e.employeeId === tech.id)} navigate={navigate} />
+                ))}
+              </div>
+            )}
+          </Panel>
+
+          {/* Technician job completion */}
+          <Panel className="lg:col-span-2" title="Technician job completion" badge="last 30 days" onClick={() => navigate("/employees")}>
+            {techJobCountsQuery.isLoading ? (
+              <p className="text-xs text-slate-500">Loading…</p>
+            ) : technicianProgress.length === 0 ? (
+              <p className="text-xs text-slate-500">No technicians yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {technicianProgress.map((t) => (
+                  <div key={t.id} className="flex items-center gap-2" title={`${t.completed} completed (30d) / ${t.active} active`}>
                     <TechPie active={t.active} completed={t.completed} />
                     <div>
-                      <p className="max-w-[100px] truncate text-xs font-medium text-slate-900">{t.name}</p>
-                      <p className="text-xs text-slate-500">{t.completed}/{t.total || 0} done</p>
+                      <p className="max-w-[110px] truncate text-xs font-medium text-slate-900">{t.name}</p>
+                      <p className="text-[11px] text-slate-500">{t.completed}/{t.total || 0} done</p>
                     </div>
-                  </button>
-                ))
-              )}
-            </div>
-          </Card>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
 
-          <Card
-            className="cursor-pointer transition-shadow hover:shadow-cardHover lg:col-span-1"
-            onClick={() => navigate("/task-centre")}
-          >
-            <div className="border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-semibold text-slate-900">Task Centre</h2>
-            </div>
-            <div className="grid grid-cols-2 gap-2 p-4">
-              <StatTile label="Assigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.assigned} color="text-slate-900" />
-              <StatTile label="Unassigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.unassigned} color="text-amber-600" />
-            </div>
-          </Card>
-        </div>
+          <Panel title="Stock and customers" badge={summary && summary.stockShortages === 0 && (board?.counts.unreadMessages ?? 0) === 0 ? "ok" : ""} onClick={() => navigate("/materials")}>
+            <CountRow label="Stock shortages" value={summary?.stockShortages ?? "—"} tone={summary && summary.stockShortages > 0 ? "bad" : undefined} onClick={() => navigate("/materials")} />
+            <CountRow label="Unread messages" value={board?.counts.unreadMessages ?? "—"} tone={board && board.counts.unreadMessages > 0 ? "warn" : undefined} onClick={() => navigate("/customers")} />
+            <CountRow label="Extra work waiting" value={board?.counts.extraWorkPending ?? "—"} tone={board && board.counts.extraWorkPending > 0 ? "warn" : undefined} onClick={() => navigate("/jobs")} />
+          </Panel>
 
-        {/* Upcoming jobs + open invoices */}
-        <div ref={todaySectionRef} className="mt-4 grid scroll-mt-6 gap-4 lg:grid-cols-2">
-          <Card>
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-semibold text-slate-900">Upcoming Jobs</h2>
-              <Button variant="ghost" size="sm" onClick={() => navigate("/jobs")}>
-                View all <ArrowRight className="ml-1 h-3.5 w-3.5" />
-              </Button>
-            </div>
-            <div className="max-h-64 overflow-y-auto p-2">
-              {jobsQuery.isLoading ? (
-                <p className="p-3 text-sm text-slate-500">Loading...</p>
-              ) : jobWindow.upcoming.length === 0 ? (
-                <p className="p-3 text-sm text-slate-500">
-                  Nothing due in the next 7 days.
-                </p>
-              ) : (
-                <div className="space-y-1">
-                  {jobWindow.upcoming.slice(0, 8).map((job: any) => (
-                    <button
-                      key={job.id}
-                      className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left hover:bg-slate-50"
-                      onClick={() => navigate(`/jobs/${job.id}`)}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="rounded-lg bg-slate-100 p-1.5">
-                          <Wrench className="h-3.5 w-3.5 text-slate-600" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-slate-900">
-                            {getDisplayName(job)}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {job.dueDate === todayISO() ? "Today" : new Date(job.dueDate).toLocaleDateString("en-AU", { weekday: "short", month: "short", day: "numeric" })}
-                            {" — "}{job.status.replace(/_/g, " ")}
-                          </p>
-                        </div>
-                      </div>
-                      <Badge className={`${PRIORITY_COLORS[job.priority || "medium"]} shrink-0`}>
-                        {job.priority || "medium"}
-                      </Badge>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </Card>
-
-          <Card>
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-semibold text-slate-900">Open Invoices</h2>
-              <Button variant="ghost" size="sm" onClick={() => navigate("/invoices")}>
-                View all <ArrowRight className="ml-1 h-3.5 w-3.5" />
-              </Button>
-            </div>
-            <div className="max-h-64 overflow-y-auto p-2">
-              {invoicesQuery.isLoading ? (
-                <p className="p-3 text-sm text-slate-500">Loading...</p>
-              ) : invoiceStats.open.length === 0 ? (
-                <p className="p-3 text-sm text-slate-500">Nothing outstanding right now.</p>
-              ) : (
-                <div className="space-y-1">
-                  {invoiceStats.open.slice(0, 8).map((inv: any) => (
-                    <button
-                      key={inv.id}
-                      className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left hover:bg-slate-50"
-                      onClick={() => navigate("/invoices")}
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-slate-900">
-                          {inv.invoiceNumber || `Invoice #${inv.id}`}
-                        </p>
-                        <p className="truncate text-xs text-slate-500">
-                          {(customersById.get(inv.customerId) as any)?.name || `Customer #${inv.customerId}`}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-sm font-semibold text-slate-900">
-                        ${(inv.totalDue || 0).toFixed(2)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </Card>
+          <Panel title="Recent activity" onClick={() => navigate("/administration")}>
+            {user?.role !== "admin" ? (
+              <p className="text-xs text-slate-500">Visible to administrators.</p>
+            ) : auditQuery.isLoading ? (
+              <p className="text-xs text-slate-500">Loading…</p>
+            ) : (auditQuery.data || []).length === 0 ? (
+              <p className="text-xs text-slate-500">Nothing yet.</p>
+            ) : (
+              (auditQuery.data as any[]).slice(0, 4).map((row) => (
+                <CountRow
+                  key={row.id}
+                  label={`${String(row.action).replace(/_/g, " ")} ${row.entityType}`}
+                  value={timeAgo(row.createdAt)}
+                  onClick={() => navigate("/administration")}
+                />
+              ))
+            )}
+          </Panel>
         </div>
       </div>
 
       <CreateQuoteDialog open={quoteDialogOpen} onOpenChange={setQuoteDialogOpen} />
       <CreateCustomerDialog open={customerDialogOpen} onOpenChange={setCustomerDialogOpen} />
     </div>
+  );
+}
+
+function timeAgo(iso: string) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
+
+function Panel({ title, badge, onClick, className = "", children }: { title: string; badge?: string; onClick?: () => void; className?: string; children: React.ReactNode }) {
+  return (
+    <Card className={`${onClick ? "cursor-pointer transition-shadow hover:shadow-cardHover" : ""} ${className}`} onClick={onClick}>
+      <div className="flex items-center justify-between px-3 pb-1 pt-2">
+        <h2 className="text-xs font-semibold text-slate-700">{title}</h2>
+        {badge ? <span className="rounded-full bg-slate-100 px-2 text-[11px] text-slate-600">{badge}</span> : null}
+      </div>
+      <div className="px-3 pb-2">{children}</div>
+    </Card>
+  );
+}
+
+function CountRow({ label, value, tone, onClick }: { label: string; value: number | string; tone?: "warn" | "bad"; onClick?: () => void }) {
+  const color = tone === "bad" ? "text-red-600" : tone === "warn" ? "text-amber-600" : "text-slate-900";
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onClick?.(); }}
+      className="flex w-full items-center justify-between rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50"
+    >
+      <span className="truncate text-slate-600">{label}</span>
+      <span className={`ml-2 shrink-0 font-semibold ${color}`}>{value}</span>
+    </button>
+  );
+}
+
+function KpiTile({ label, value, extra, tone, onClick }: { label: string; value: number | string; extra?: React.ReactNode; tone?: "warn"; onClick: () => void }) {
+  return (
+    <Card className="cursor-pointer transition-shadow hover:shadow-cardHover" onClick={onClick}>
+      <div className="relative px-3 py-2">
+        <p className="text-xs text-slate-500">{label}</p>
+        <p className={`text-xl font-semibold ${tone === "warn" ? "text-amber-600" : "text-slate-900"}`}>{value}</p>
+        {extra ? <div className="absolute bottom-2 right-3">{extra}</div> : null}
+      </div>
+    </Card>
+  );
+}
+
+function PaidBars({ months }: { months: { month: string; total: number }[] }) {
+  const max = Math.max(1, ...months.map((m) => m.total));
+  return (
+    <div className="flex h-5 items-end gap-0.5" aria-label="Paid per month, last 6 months">
+      {months.map((m, i) => (
+        <div
+          key={m.month}
+          title={`${m.month}: $${m.total.toFixed(0)}`}
+          style={{ height: `${Math.max(12, (m.total / max) * 100)}%` }}
+          className={`w-1.5 rounded-sm ${i === months.length - 1 ? "bg-emerald-500" : "bg-slate-300"}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+const STATUS_PILL: Record<string, { label: string; cls: string }> = {
+  created: { label: "Created", cls: "bg-slate-100 text-slate-700" },
+  scheduled: { label: "Scheduled", cls: "bg-slate-100 text-slate-700" },
+  in_progress: { label: "In progress", cls: "bg-blue-100 text-blue-700" },
+  waiting_customer: { label: "Waiting", cls: "bg-amber-100 text-amber-700" },
+  waiting_parts: { label: "Parts", cls: "bg-amber-100 text-amber-700" },
+  completed: { label: "Completed", cls: "bg-emerald-100 text-emerald-700" },
+  confirm: { label: "Confirm", cls: "bg-red-100 text-red-700" },
+};
+
+function StatusPill({ status }: { status: string }) {
+  const s = STATUS_PILL[status] || { label: status.replace(/_/g, " "), cls: "bg-slate-100 text-slate-700" };
+  return <span className={`inline-block rounded px-1.5 text-[10px] ${s.cls}`}>{s.label}</span>;
+}
+
+function ProgressPie({ percent, status }: { percent: number; status: string }) {
+  const r = 9;
+  const c = 2 * Math.PI * r;
+  const stroke = status === "completed" ? "#10b981" : status === "in_progress" ? "#3b82f6" : status.startsWith("waiting") ? "#f59e0b" : "#94a3b8";
+  return (
+    <svg width="28" height="28" viewBox="0 0 28 28" role="img" aria-label={`${percent}% done`}>
+      <circle cx="14" cy="14" r={r} fill="none" stroke="#e2e8f0" strokeWidth="4" />
+      <circle cx="14" cy="14" r={r} fill="none" stroke={stroke} strokeWidth="4" strokeDasharray={`${(percent / 100) * c} ${c}`} transform="rotate(-90 14 14)" />
+      <text x="14" y="16.5" textAnchor="middle" fontSize="7" fill="#0f172a">{percent}%</text>
+    </svg>
+  );
+}
+
+function TimelineRow({ tech, days, entries, navigate }: { tech: { id: number; name: string }; days: string[]; entries: { date: string; jobId: number; jobNumber: string }[]; navigate: (to: string) => void }) {
+  return (
+    <>
+      <div className="truncate pr-1 text-slate-600">{tech.name.split(" ")[0]}</div>
+      {days.map((d) => {
+        const hits = entries.filter((e) => e.date === d);
+        return (
+          <div key={d} className="min-h-[18px]">
+            {hits.length > 0 && (
+              <button
+                type="button"
+                title={hits.map((h) => h.jobNumber).join(", ")}
+                onClick={(e) => { e.stopPropagation(); navigate(`/jobs/${hits[0].jobId}`); }}
+                className="w-full truncate rounded bg-blue-100 px-1 text-blue-700 hover:bg-blue-200"
+              >
+                {hits.length > 1 ? `${hits.length} jobs` : hits[0].jobNumber}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </>
   );
 }
 

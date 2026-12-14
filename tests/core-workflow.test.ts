@@ -676,11 +676,15 @@ test("deleting an employee with real work history is blocked; deactivating is th
     /Deactivate/
   );
 
-  const deactivated = await adminCaller.employees.deactivate({ id: employee.id });
+  // Still on an open job: deactivating is refused until the admin confirms.
+  await assert.rejects(() => adminCaller.employees.deactivate({ id: employee.id }), /still assigned to 1 open job/);
+  assert.equal((await db.getEmployeeById(employee.id))?.isActive, true);
+
+  const deactivated = await adminCaller.employees.deactivate({ id: employee.id, confirmOpenJobs: true });
   assert.equal(deactivated?.isActive, false);
 
-  const stillThere = await db.getJobAssignments(job.id);
-  assert.equal(stillThere.length, 1, "the historical assignment must survive deactivation");
+  // The open job is taken off them so it doesn't sit with someone who left.
+  assert.equal((await db.getJobAssignments(job.id)).length, 0);
 });
 
 test("CSV invoice import rejects a row whose quote belongs to a different customer", async () => {
@@ -1066,23 +1070,27 @@ test("quote tax and discount: totals are computed server-side, stored, and drive
   const otherCustomer = await db.createCustomer({ name: "Quote Tax Other Customer" });
   const adminCaller = appRouter.createCaller(contextFor(adminUser));
 
-  // 2 x 100 (GST) + 100 (no GST) = 300 subtotal; 10% discount = 30; taxable 200 * 0.9 = 180 -> GST 18; total 288
+  // Discounts are not offered: any attempt to add one is refused.
+  await assert.rejects(
+    () => adminCaller.quotes.create({ customerId: customer.id, taxMode: "exclusive", discountType: "percent", discountValue: 10, lineItems: [{ description: "x", quantity: 1, unitPrice: 100, gstApplicable: true }], totalAmount: 99 }),
+    /Discounts are not offered/
+  );
+
+  // 2 x 100 (GST) + 100 (no GST) = 300 subtotal; taxable 200 -> GST 20; total 320
   const quote = await adminCaller.quotes.create({
     customerId: customer.id,
     taxMode: "exclusive",
-    discountType: "percent",
-    discountValue: 10,
     paymentTermsDays: 14,
     lineItems: [
       { description: "Labour", accountCode: "Labour", quantity: 2, unitPrice: 100, gstApplicable: true },
       { description: "Overseas survey", accountCode: "Insurance Survey", quantity: 1, unitPrice: 100, gstApplicable: false },
     ],
-    totalAmount: 288,
+    totalAmount: 320,
   });
-  assert.equal(quote?.totalAmount, 288);
+  assert.equal(quote?.totalAmount, 320);
   assert.equal(quote?.subtotalAmount, 300);
-  assert.equal(quote?.discountAmount, 30);
-  assert.equal(quote?.taxAmount, 18);
+  assert.equal(quote?.discountAmount, 0);
+  assert.equal(quote?.taxAmount, 20);
   assert.equal(quote?.paymentTermsDays, 14);
 
   await assert.rejects(

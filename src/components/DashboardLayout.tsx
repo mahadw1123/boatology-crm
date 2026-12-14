@@ -36,46 +36,20 @@ import { NotificationsBell } from "@/components/NotificationsBell";
 import { ROLE_LABELS, type Role } from "@shared/const";
 import Login from "@/pages/Login";
 import SetupAdmin from "@/pages/SetupAdmin";
+import { NAV_ITEMS } from "@/lib/navItems";
 
-const NAV_ITEMS: { href: string; label: string; icon: any; roles: Role[]; group: string; hidden?: boolean }[] = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "management", "office_staff"], group: "Overview" },
+/** Pages a technician can open because an admin ticked their area in Administration → Access. */
+function technicianCanOpen(item: { module?: string }, grants: Record<string, string[]> | undefined) {
+  return !!item.module && !!grants?.[item.module]?.includes("view");
+}
 
-  { href: "/contacts", label: "Contacts", icon: Users, roles: ["admin", "management", "office_staff"], group: "Sales" },
-  // Not shown in the sidebar (folded into Contacts above), but customer
-  // detail pages (/customers/:id) still need a permission rule to match
-  // against, or they'd fall through to "unrestricted" for every role.
-  { href: "/customers", label: "Customers", icon: Users, roles: ["admin", "management", "office_staff"], group: "Sales", hidden: true },
-  { href: "/vessels", label: "Vessels", icon: Anchor, roles: ["admin", "management", "office_staff"], group: "Sales" },
-  { href: "/quotes", label: "Quotes", icon: FileText, roles: ["admin", "management", "office_staff"], group: "Sales" },
-  { href: "/invoices", label: "Invoices", icon: Receipt, roles: ["admin", "management", "office_staff"], group: "Sales" },
-
-  { href: "/jobs", label: "Jobs", icon: Wrench, roles: ["admin", "management", "office_staff"], group: "Operations" },
-  { href: "/calendar", label: "Calendar", icon: Calendar, roles: ["admin", "management", "office_staff", "technician"], group: "Operations" },
-  { href: "/timeline", label: "Timeline", icon: ListOrdered, roles: ["admin", "management", "office_staff"], group: "Operations" },
-  { href: "/task-centre", label: "Task Centre", icon: CheckSquare, roles: ["admin", "management", "office_staff"], group: "Operations" },
-  { href: "/job-map", label: "Job Map", icon: MapPin, roles: ["admin", "management", "office_staff"], group: "Operations" },
-
-  { href: "/inventory", label: "Inventory", icon: Package, roles: ["admin", "management", "office_staff"], group: "Resources" },
-  { href: "/materials", label: "Materials", icon: Package, roles: ["technician"], group: "Resources" },
-  { href: "/time-tracking", label: "Time Tracking", icon: Clock, roles: ["admin", "management", "office_staff"], group: "Resources" },
-  { href: "/costs", label: "Costs", icon: DollarSign, roles: ["admin", "management", "office_staff"], group: "Resources" },
-
-  { href: "/analytics", label: "Analytics", icon: BarChart3, roles: ["admin", "management"], group: "Insights" },
-  { href: "/reports", label: "Reports", icon: FileText, roles: ["admin", "management", "office_staff"], group: "Insights" },
-
-  { href: "/employees", label: "Employees", icon: UserCog, roles: ["admin", "management"], group: "Admin" },
-  { href: "/documents", label: "Documents", icon: FolderOpen, roles: ["admin", "management", "office_staff"], group: "Admin" },
-  { href: "/data-import", label: "Data Import", icon: Database, roles: ["admin", "management", "office_staff"], group: "Admin" },
-  { href: "/administration", label: "Administration", icon: ShieldCheck, roles: ["admin"], group: "Admin" },
-];
-
-function isPathAllowed(path: string, role: Role) {
+function isPathAllowed(path: string, role: Role, grants?: Record<string, string[]>) {
   // Longest matching prefix wins, so /quotes/5 is governed by the /quotes rule.
   const match = [...NAV_ITEMS]
     .sort((a, b) => b.href.length - a.href.length)
     .find((item) => (item.href === "/" ? path === "/" : path.startsWith(item.href)));
   if (!match) return true; // Unlisted routes (e.g. 404) aren't restricted here.
-  return match.roles.includes(role);
+  return match.roles.includes(role) || (role === "technician" && technicianCanOpen(match, grants));
 }
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
@@ -189,6 +163,12 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
+  if (location.startsWith("/time-tracking") && user?.role === "technician") {
+    // The technician's own timesheet renders inside the simplified technician
+    // shell (TimeTracking.tsx shows TechnicianSidebar), not the office sidebar.
+    return <>{children}</>;
+  }
+
   if (location.startsWith("/calendar") && user?.role === "technician") {
     // Calendar.tsx already renders a reduced, technician-appropriate view
     // internally (no team workload data, no create/edit for non-managers).
@@ -204,8 +184,13 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   if (redirectTo) return null;
 
   const role = (user?.role || "technician") as Role;
-  const visibleNavItems = NAV_ITEMS.filter((item) => item.roles.includes(role) && !item.hidden);
-  const pageAllowed = isPathAllowed(location, role);
+  const grants = (user as any)?.grants as Record<string, string[]> | undefined;
+  const visibleNavItems = [
+    // A technician who has been given extra areas keeps a way back to their own app.
+    ...(role === "technician" ? [{ href: "/technician-home", label: "Today", icon: Wrench, roles: ["technician"] as Role[], group: "Today" }] : []),
+    ...NAV_ITEMS.filter((item) => (item.roles.includes(role) || (role === "technician" && technicianCanOpen(item, grants))) && !item.hidden),
+  ];
+  const pageAllowed = isPathAllowed(location, role, grants);
 
   return (
     <div className="flex min-h-screen bg-surface-muted">

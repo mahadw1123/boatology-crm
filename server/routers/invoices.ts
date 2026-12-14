@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { BANK_DETAILS } from "../_core/bank";
 import { z } from "zod";
 import { protectedProcedure, staffProcedure, adminOrManagementProcedure, router } from "../_core/trpc";
 import * as db from "../db";
@@ -8,7 +9,7 @@ import { ENV } from "../_core/env";
 import { isStripeConfigured, createPaymentIntent, retrievePaymentIntent, cancelPaymentIntent } from "../_core/stripe";
 import { checkStripeStatus, reconcileInvoicePayment } from "../_core/paymentReconciliation";
 import { quoteBreakdown } from "@shared/quoteMath";
-import { createInvoiceWithGeneratedNumber, emailErrorMessage, logAudit, logCustomerEmail } from "./_shared";
+import { createInvoiceWithGeneratedNumber, emailErrorMessage, logAudit, logCustomerEmail, assertNoNewDiscount } from "./_shared";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -292,6 +293,7 @@ export const invoicesRouter = router({
       if (invoice.invoiceType === "deposit") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "A deposit invoice is set by the quote and can't be edited." });
       }
+      assertNoNewDiscount(input.discountType, input.discountValue, invoice.lineDiscountType, invoice.lineDiscountValue);
       const lineItems = (input.lineItems ?? (Array.isArray(invoice.lineItems) ? (invoice.lineItems as any[]) : [])) as Array<{ quantity: number; unitPrice: number; gstApplicable?: boolean }>;
       const taxMode = input.taxMode ?? invoice.taxMode;
       const discountType = input.discountType ?? invoice.lineDiscountType;
@@ -358,6 +360,7 @@ export const invoicesRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      assertNoNewDiscount(input.discountType, input.discountValue);
       const customer = await db.getCustomerById(input.customerId);
       if (!customer) throw new TRPCError({ code: "BAD_REQUEST", message: "That customer doesn't exist." });
       if (input.vesselId) {
@@ -543,6 +546,12 @@ export const invoicesRouter = router({
     if (invoice.status !== "sent") throw new TRPCError({ code: "BAD_REQUEST", message: "This invoice has not been successfully sent and cannot be paid yet." });
     if (invoice.requiresApproval && !invoice.approvedAt) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "This invoice's revised amount needs to be approved before it can be paid." });
+    }
+    if (!ENV.cardPaymentsEnabled) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `Card payments are not offered. Please pay by bank transfer to BSB ${BANK_DETAILS.bsb}, account ${BANK_DETAILS.accountNumber}.`,
+      });
     }
     if (!isStripeConfigured()) {
       throw new TRPCError({
@@ -857,7 +866,9 @@ export const invoicesRouter = router({
   }),
 
   paymentConfig: protectedProcedure.query(() => ({
-    configured: isStripeConfigured(),
+    // Customers pay by bank transfer. Card payment (Stripe) only appears if CARD_PAYMENTS_ENABLED=true.
+    configured: ENV.cardPaymentsEnabled && isStripeConfigured(),
+    bankDetails: BANK_DETAILS,
     publishableKey: ENV.stripePublishableKey,
     googleReviewUrl: ENV.googleReviewUrl,
     reviewDiscountAmount: ENV.reviewDiscountAmount,

@@ -129,6 +129,7 @@ export default function JobDetail() {
         estimatedLaborHours: formData.estimatedLaborHours ? parseFloat(formData.estimatedLaborHours) : undefined,
         quoteId: formData.quoteId ? parseInt(formData.quoteId) : null,
         notifyTechnician,
+        expectedUpdatedAt: (job as any)?.updatedAt,
       });
       setIsEditing(false);
       setNotifyTechnician(false);
@@ -190,6 +191,26 @@ export default function JobDetail() {
               </h1>
             </div>
           </div>
+          {(job as any)?.workFinishedAt && !["completed", "closed", "cancelled"].includes((job as any)?.status) && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+              <p className="text-sm text-emerald-900">
+                The technician says the work is finished. Check it, then confirm to tell the customer and move this job to invoicing.
+              </p>
+              <Button
+                className="bg-emerald-700 hover:bg-emerald-800"
+                disabled={updateMutation.isPending}
+                onClick={() =>
+                  jobId &&
+                  updateMutation
+                    .mutateAsync({ id: jobId, status: "completed", expectedUpdatedAt: (job as any)?.updatedAt } as any)
+                    .then(() => { toast.success("Job confirmed complete. The customer has been told."); jobQuery.refetch(); })
+                    .catch((error) => showErrorToast(error))
+                }
+              >
+                Confirm complete
+              </Button>
+            </div>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {!isEditing ? (
               <>
@@ -281,7 +302,7 @@ export default function JobDetail() {
             <Textarea aria-label="Reason (optional)"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Why is this job being cancelled?"
+              placeholder="Reason (only required if a deposit or invoice was already paid. An admin is then alerted to decide the refund.)"
               className="mt-1 border-slate-200"
               rows={3}
             />

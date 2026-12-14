@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { loadTechnicianGrants } from "../_core/accessControl";
 import { z } from "zod";
 import { publicProcedure, router } from "../_core/trpc";
 import * as db from "../db";
@@ -140,8 +141,11 @@ export const authRouter = router({
       }
     }),
 
-  me: publicProcedure.query(({ ctx }) => {
+  me: publicProcedure.query(async ({ ctx }) => {
     if (!ctx.user) return null;
+    // Technicians also learn which extra areas an admin has opened to them,
+    // so the app can show the matching menu items.
+    if (ctx.user.role === "technician") return { ...safeUserView(ctx.user), grants: await loadTechnicianGrants() };
     return safeUserView(ctx.user);
   }),
 

@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure, staffProcedure, router } from "../_core/trpc";
 import * as db from "../db";
-import { logCreateAudit, safeDeleteMessage, technicianAssignedJobs, technicianCanAccessCustomer, technicianCanAccessVessel } from "./_shared";
+import { logAudit, logCreateAudit, safeDeleteMessage, technicianAssignedJobs, technicianCanAccessCustomer, technicianCanAccessVessel } from "./_shared";
 
 function technicianVesselView(vessel: NonNullable<Awaited<ReturnType<typeof db.getVesselById>>>) {
   return {
@@ -132,7 +132,14 @@ export const vesselsRouter = router({
     .mutation(async ({ input, ctx }) => {
       try {
         const { id, ...data } = input;
+        const before = await db.getVesselById(id);
         await db.updateVessel(id, data);
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        for (const [key, value] of Object.entries(data)) {
+          const old = (before as any)?.[key];
+          if (value !== undefined && old !== value) changes[key] = { from: old ?? null, to: value };
+        }
+        if (Object.keys(changes).length > 0) await logAudit({ userId: ctx.user.id, action: "update", entityType: "vessel", entityId: id, changes: changes as any, ipAddress: ctx.req?.ip || null });
         return await db.getVesselById(id);
       } catch (error) {
         console.error("Error updating vessel:", error);
@@ -143,6 +150,7 @@ export const vesselsRouter = router({
   delete: staffProcedure.input(z.object({ id: z.number() })).mutation(async ({ input, ctx }) => {
     try {
       await db.deleteVessel(input.id);
+      await logAudit({ userId: ctx.user.id, action: "delete", entityType: "vessel", entityId: input.id, changes: null, ipAddress: ctx.req?.ip || null });
       return { success: true } as const;
     } catch (error) {
       throw new TRPCError({

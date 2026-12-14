@@ -606,3 +606,166 @@ test.after(() => {
   db.closeDatabase();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
+
+test("the office sees who is working on what the moment a task is started", async () => {
+  const office = await makeUser("office_staff");
+  const { customer } = await makeCustomerWithLogin();
+  const job = await db.createJob({ customerId: customer.id, jobNumber: `J-SEC-${++seq}`, status: "scheduled" } as any);
+  const { employee, user } = await makeTechnicianOnJob(job.id);
+  const task = await db.createTask({ jobId: job.id, name: "Antifoul hull", assignedEmployeeId: employee.id } as any);
+  const asTech = appRouter.createCaller(contextFor(user));
+  const asOffice = appRouter.createCaller(contextFor(office));
+
+  await asTech.tasks.start({ id: task.id });
+  const live = (await asOffice.timeEntries.activeNow()).find((row) => row.employeeId === employee.id);
+  assert.equal(live?.taskName, "Antifoul hull");
+  assert.equal(live?.jobNumber, job.jobNumber);
+  // Technicians can't read the office's live view of everyone else.
+  await assert.rejects(() => asTech.timeEntries.activeNow());
+});
+
+test("anyone still clocked in at 5pm is clocked out at 5pm, and their running task is paused", async () => {
+  const { runScheduledEndOfDayClockOut } = await import("../server/_core/scheduler");
+  const { customer } = await makeCustomerWithLogin();
+  const job = await db.createJob({ customerId: customer.id, jobNumber: `J-SEC-${++seq}`, status: "in_progress" } as any);
+  const { employee } = await makeTechnicianOnJob(job.id);
+  const task = await db.createTask({ jobId: job.id, name: "Polish", status: "in_progress" } as any);
+  // 11:00am Sydney (AEDT) on 10 March 2026.
+  const clockIn = "2026-03-10T00:00:00.000Z";
+  const entry = await db.createTimeEntry({ employeeId: employee.id, jobId: job.id, taskId: task.id, date: "2026-03-10", clockInTime: clockIn, isManualEntry: false, isInternalCost: false } as any);
+
+  // 4pm Sydney: not yet.
+  await runScheduledEndOfDayClockOut(Date.parse("2026-03-10T05:00:00.000Z"));
+  assert.equal((await db.getTimeEntryById(entry.id))?.clockOutTime ?? null, null);
+
+  // 7pm Sydney: closed at exactly 5pm (06:00 UTC), 6 hours, regardless of when the sweep ran.
+  await runScheduledEndOfDayClockOut(Date.parse("2026-03-10T08:00:00.000Z"));
+  const closed = await db.getTimeEntryById(entry.id);
+  assert.equal(closed?.clockOutTime, "2026-03-10T06:00:00.000Z");
+  assert.equal(closed?.hoursWorked, 6);
+  assert.match(closed?.notes || "", /Auto clocked out at 17:00/);
+  assert.equal((await db.getTaskById(task.id))?.status, "paused");
+});
+
+test("a customer sees their job's task names and status only, and technicians can't send a second extra-work request while one is pending", async () => {
+  const office = await makeUser("office_staff");
+  const { customer, user: customerUser } = await makeCustomerWithLogin();
+  const { customer: otherCustomer } = await makeCustomerWithLogin();
+  const job = await db.createJob({ customerId: customer.id, jobNumber: `J-SEC-${++seq}`, status: "in_progress" } as any);
+  const otherJob = await db.createJob({ customerId: otherCustomer.id, jobNumber: `J-SEC-${++seq}`, status: "in_progress" } as any);
+  const { employee, user: techUser } = await makeTechnicianOnJob(job.id);
+  await db.createTask({ jobId: job.id, name: "Replace anode", notes: "internal note", assignedEmployeeId: employee.id } as any);
+  await db.createTask({ jobId: otherJob.id, name: "Someone else's task" } as any);
+
+  const asCustomer = appRouter.createCaller(contextFor(customerUser));
+  const list = await asCustomer.tasks.listForCustomer([job.id, otherJob.id]);
+  assert.deepEqual(list.map((t) => t.name), ["Replace anode"]);
+  assert.deepEqual(Object.keys(list[0]).sort(), ["completedAt", "id", "jobId", "name", "status"]);
+  await assert.rejects(() => appRouter.createCaller(contextFor(office)).tasks.listForCustomer([job.id]));
+
+  const asTech = appRouter.createCaller(contextFor(techUser));
+  await asTech.jobs.requestAdditionalWork({ jobId: job.id, notes: "Rudder bearing worn" });
+  await assert.rejects(() => asTech.jobs.requestAdditionalWork({ jobId: job.id, notes: "And the prop" }), /already waiting/);
+  assert.equal((await db.getJobById(job.id))?.additionalWorkNotes, "Rudder bearing worn");
+  // Once the customer has answered, a new request is allowed again.
+  await asCustomer.jobs.respondToAdditionalWork({ jobId: job.id, approved: true });
+  await asTech.jobs.requestAdditionalWork({ jobId: job.id, notes: "And the prop" });
+  assert.equal((await db.getJobById(job.id))?.additionalWorkNotes, "And the prop");
+});
+
+test("ticking an area for technicians gives them that area, only for the actions ticked, and unticking takes it away again", async () => {
+  const admin = await makeUser("admin");
+  const asAdmin = appRouter.createCaller(contextFor(admin));
+  const { customer } = await makeCustomerWithLogin();
+  const job = await db.createJob({ customerId: customer.id, jobNumber: `J-SEC-${++seq}`, status: "scheduled" } as any);
+  const { user } = await makeTechnicianOnJob(job.id);
+  const asTech = appRouter.createCaller(contextFor(user));
+  const forbidden = (error: any) => error?.code === "FORBIDDEN";
+
+  // Nothing ticked: the office areas stay closed.
+  await assert.rejects(() => asTech.invoices.listAll(), forbidden);
+
+  // Tick View on Invoices: the technician can read invoices, but not create them, and other areas stay closed.
+  await asAdmin.administration.saveAccessRules({ rules: {}, technicianGrants: { invoices: ["view"] } });
+  assert.ok(Array.isArray(await asTech.invoices.listAll()));
+  await assert.rejects(() => asTech.invoices.createManual({} as any), forbidden);
+  await assert.rejects(() => asTech.businessExpenses.list(), forbidden);
+  assert.deepEqual((await asAdmin.administration.accessRules()).technicianGrants, { invoices: ["view"] });
+  // The extra areas are listed for the app's menu.
+  assert.deepEqual(((await appRouter.createCaller(contextFor(user)).auth.me()) as any).grants, { invoices: ["view"] });
+
+  // Tick Add as well: creating is no longer refused for permission reasons (this empty request is rejected as invalid instead).
+  await asAdmin.administration.saveAccessRules({ rules: {}, technicianGrants: { invoices: ["view", "add"] } });
+  await assert.rejects(() => asTech.invoices.createManual({} as any), (error: any) => !forbidden(error));
+
+  // Untick everything: closed again.
+  await asAdmin.administration.saveAccessRules({ rules: {}, technicianGrants: {} });
+  await assert.rejects(() => asTech.invoices.listAll(), forbidden);
+});
+
+test("customers pay by bank transfer: card payment is switched off and the bank details are provided", async () => {
+  const { customer, user } = await makeCustomerWithLogin();
+  const asCustomer = appRouter.createCaller(contextFor(user));
+  const config = await asCustomer.invoices.paymentConfig();
+  assert.equal(config.configured, false);
+  assert.equal(config.bankDetails.bsb, "067-873");
+  const invoice = await db.createInvoice({ customerId: customer.id, invoiceNumber: `INV-BANK-${++seq}`, status: "sent", totalDue: 100, subtotal: 100 } as any);
+  await assert.rejects(() => asCustomer.invoices.createPaymentIntent({ invoiceId: invoice.id }), /bank transfer/);
+});
+
+test("Phase 1: cancelling needs a reason and alerts admins to a paid deposit; finished work waits for office confirmation; edits are logged and stale saves refused", async () => {
+  const admin = await makeUser("admin");
+  const office = await makeUser("office_staff");
+  const asAdmin = appRouter.createCaller(contextFor(admin));
+  const asOffice = appRouter.createCaller(contextFor(office));
+  const { customer } = await makeCustomerWithLogin();
+
+  // Discounts cannot be added to a new invoice.
+  await assert.rejects(
+    () => asOffice.invoices.createManual({ customerId: customer.id, discountType: "percent", discountValue: 90, lineItems: [{ description: "x", quantity: 1, unitPrice: 100, gstApplicable: true }] } as any),
+    /Discounts are not offered/
+  );
+
+  // Cancel: a reason is required, and a paid deposit alerts admins.
+  const quote = await db.createQuote({ customerId: customer.id, quoteNumber: `Q-P1-${++seq}`, status: "accepted", totalAmount: 500 } as any);
+  const deposit = await db.createInvoice({ customerId: customer.id, quoteId: quote.id, invoiceType: "deposit", invoiceNumber: `INV-P1-${seq}`, status: "paid", totalDue: 100, subtotal: 100 } as any);
+  const cancelJob = await db.createJob({ customerId: customer.id, quoteId: quote.id, jobNumber: `J-P1-${seq}`, status: "scheduled" } as any);
+  // Nothing paid yet: cancelling needs no reason.
+  const freeJob = await db.createJob({ customerId: customer.id, jobNumber: `J-P1F-${++seq}`, status: "scheduled" } as any);
+  await asOffice.jobs.cancel({ id: freeJob.id });
+  // A paid deposit: a reason is required.
+  await assert.rejects(() => asOffice.jobs.cancel({ id: cancelJob.id, reason: "  " } as any), /reason/);
+  await asOffice.jobs.cancel({ id: cancelJob.id, reason: "Customer sold the boat" });
+  const alerts = (await db.getNotificationsByUser(admin.id)).filter((n: any) => n.relatedEntityId === deposit.id);
+  assert.equal(alerts.length, 1, "the admin is alerted to decide the deposit refund");
+  assert.equal((await db.getNotificationsByUser(office.id)).filter((n: any) => n.relatedEntityId === deposit.id).length, 0);
+
+  // Technician finishing: the job does not complete and the customer is not told until the office confirms.
+  const job = await db.createJob({ customerId: customer.id, jobNumber: `J-P1B-${++seq}`, status: "in_progress" } as any);
+  const { user: techUser } = await makeTechnicianOnJob(job.id);
+  const asTech = appRouter.createCaller(contextFor(techUser));
+  const task = await db.createTask({ jobId: job.id, name: "Service", status: "not_started" } as any);
+  await asTech.jobs.update({ id: job.id, status: "completed" } as any).then(
+    () => assert.fail("a job with an open task cannot be finished"),
+    (error: any) => assert.match(String(error.message), /not marked complete/)
+  );
+  await asTech.tasks.complete({ id: task.id });
+  let after = await db.getJobById(job.id);
+  assert.equal(after?.status, "in_progress", "finishing the last task must not complete the job");
+  assert.ok(after?.workFinishedAt, "but it is flagged as finished for the office");
+  await asOffice.jobs.update({ id: job.id, status: "completed" });
+  after = await db.getJobById(job.id);
+  assert.equal(after?.status, "completed");
+
+  // Edits are logged, and a stale save is refused.
+  const editable = await db.createJob({ customerId: customer.id, jobNumber: `J-P1C-${++seq}`, status: "created", description: "Original" } as any);
+  const seen = (await db.getJobById(editable.id))!.updatedAt;
+  await new Promise((r) => setTimeout(r, 5));
+  await asOffice.jobs.update({ id: editable.id, description: "First edit", expectedUpdatedAt: seen ?? undefined });
+  await assert.rejects(
+    () => asAdmin.jobs.update({ id: editable.id, description: "Second edit", expectedUpdatedAt: seen ?? undefined }),
+    /Someone else changed this job/
+  );
+  const log = await db.getAuditLog({ entityType: "job" });
+  assert.ok(JSON.stringify(log).includes("First edit"), "the edit is in the audit log");
+});

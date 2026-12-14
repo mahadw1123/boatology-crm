@@ -19,9 +19,11 @@ import {
   ChevronDown,
   ChevronUp,
   Package,
+  Clock,
 } from "lucide-react";
 import { InAppQrScanner } from "@/components/InAppQrScanner";
 import { TechnicianSidebar } from "@/components/TechnicianSidebar";
+import { NAV_ITEMS } from "@/lib/navItems";
 import { toast } from "sonner";
 import { showErrorToast } from "@/lib/errors";
 
@@ -55,6 +57,8 @@ export default function TechnicianHome() {
   const agendaQuery = trpc.agenda.today.useQuery();
 
   const jobs = jobsQuery.data || [];
+  const grants = (user as any)?.grants as Record<string, string[]> | undefined;
+  const extraAreas = NAV_ITEMS.filter((item) => !item.hidden && item.module && grants?.[item.module]?.includes("view"));
 
   // Opens the full job detail view — the same page reached by scanning a
   // job's QR code — rather than just expanding the card on Today, since a
@@ -121,6 +125,20 @@ export default function TechnicianHome() {
             </button>
           </div>
         </header>
+
+        {/* Extra areas an admin has opened up (Administration → Access) — mainly for phones, where the sidebar is hidden */}
+        {extraAreas.length > 0 && (
+          <div className="px-4 pt-5 md:hidden">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">More access</p>
+            <div className="flex flex-wrap gap-2">
+              {extraAreas.map((item) => (
+                <Button key={item.href} size="sm" variant="outline" onClick={() => navigate(item.href)}>
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Your agenda */}
         {agendaQuery.data && agendaQuery.data.length > 0 && (
@@ -244,6 +262,13 @@ export default function TechnicianHome() {
         >
           <CalendarIcon className="h-5 w-5" />
           <span className="text-xs font-medium">Calendar</span>
+        </button>
+        <button
+          className="flex flex-1 flex-col items-center gap-1 py-3 text-slate-500"
+          onClick={() => navigate("/time-tracking")}
+        >
+          <Clock className="h-5 w-5" />
+          <span className="text-xs font-medium">Timesheet</span>
         </button>
       </div>
 

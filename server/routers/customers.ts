@@ -226,7 +226,14 @@ export const customersRouter = router({
     .mutation(async ({ input, ctx }) => {
       try {
         const { id, ...data } = input;
+        const before = await db.getCustomerById(id);
         await db.updateCustomer(id, data);
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        for (const [key, value] of Object.entries(data)) {
+          const old = (before as any)?.[key];
+          if (value !== undefined && (old ?? "") !== value) changes[key] = { from: old ?? null, to: value };
+        }
+        if (Object.keys(changes).length > 0) await logAudit({ userId: ctx.user.id, action: "update", entityType: "customer", entityId: id, changes: changes as any, ipAddress: ctx.req?.ip || null });
         return await db.getCustomerById(id);
       } catch (error) {
         console.error("Error updating customer:", error);

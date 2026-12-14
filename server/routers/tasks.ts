@@ -3,7 +3,7 @@ import { z } from "zod";
 import { protectedProcedure, staffProcedure, router } from "../_core/trpc";
 import * as db from "../db";
 import { isFinanceStaff } from "../_core/permissions";
-import { closeTimeEntryNow, isAssignableEmployeeRole, openEntriesForTask, requireTechnicianJobAccess, stopTaskTimers, technicianAssignedJobs, technicianIsAssigned } from "./_shared";
+import { logAudit, closeTimeEntryNow, isAssignableEmployeeRole, openEntriesForTask, requireTechnicianJobAccess, stopTaskTimers, technicianAssignedJobs, technicianIsAssigned } from "./_shared";
 
 async function withAssignees<T extends { id: number; assignedEmployeeId: number | null }>(taskList: T[]) {
   const map = await db.getAssigneesForTasks(taskList.map((t) => t.id));
@@ -64,14 +64,11 @@ async function maybeAutoCompleteJobFromTasks(jobId: number) {
     const jobTasks = await db.getTasksForJob(jobId);
     if (jobTasks.length === 0 || !jobTasks.every((t) => t.status === "completed")) return;
 
-    await db.updateJob(jobId, { status: "completed", completedAt: new Date().toISOString() });
+    if (job.workFinishedAt) return;
+    await db.updateJob(jobId, { workFinishedAt: new Date().toISOString() });
 
-    // Mirrors the same personalization the "Final Invoice Missing" agenda
-    // item already uses (assignedTo, falling back to all accounts/finance
-    // staff when nobody's specifically responsible): if the job has an
-    // assigned user, they're the one who actually needs to act on it, so
-    // they get the notification — admins are always cc'd too, same as
-    // they always see every agenda item regardless of assignment.
+    // The customer is NOT told yet: office staff confirm the work really is
+    // finished (jobs.update -> completed), and that is what emails the customer.
     const staff = await db.getStaffUsers();
     const assignedUserId = (job as any).assignedUserId as number | null | undefined;
     const recipients = assignedUserId
@@ -81,14 +78,14 @@ async function maybeAutoCompleteJobFromTasks(jobId: number) {
       await db.createNotification({
         userId: s.id,
         type: "system",
-        title: `Job completed: ${job.jobNumber}`,
-        message: "All tasks are done and the job has been marked completed. If it hasn't been invoiced yet, it'll show up under Final Invoice Missing.",
+        title: `Work finished, please confirm: ${job.jobNumber}`,
+        message: "Every task on this job is done. Check the work, then mark the job Completed to tell the customer and move it to invoicing.",
         relatedEntityType: "job",
         relatedEntityId: job.id,
       });
     }
   } catch (error) {
-    console.error("Failed to auto-complete job from its tasks:", error);
+    console.error("Failed to flag job as finished from its tasks:", error);
   }
 }
 
@@ -155,6 +152,28 @@ export const tasksRouter = router({
     } catch (error) {
       if (error instanceof TRPCError) throw error;
       console.error("Error computing task progress:", error);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    }
+  }),
+
+  // Customer-safe task list for their own jobs: names and status only —
+  // never notes, priority, hours, or who is assigned (internal-only).
+  listForCustomer: protectedProcedure.input(z.array(z.number()).max(200)).query(async ({ input, ctx }) => {
+    if (ctx.user.role !== "customer") throw new TRPCError({ code: "FORBIDDEN" });
+    try {
+      const ownJobs = (await db.getJobs()).filter((j: any) => j.customerId === ctx.user.customerId);
+      const allowedIds = new Set(ownJobs.map((j: any) => j.id));
+      const wanted = input.filter((id) => allowedIds.has(id));
+      const rows = await db.getTasksForJobs(wanted);
+      return rows.map((t: any) => ({
+        id: t.id,
+        jobId: t.jobId,
+        name: t.name,
+        status: t.status,
+        completedAt: t.completedAt ?? null,
+      }));
+    } catch (error) {
+      console.error("Error fetching customer task list:", error);
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     }
   }),
@@ -329,6 +348,7 @@ export const tasksRouter = router({
       const task = await requireTechnicianTaskAccess(ctx.user.role, ctx.user.employeeId, input.id, true);
       await stopTaskTimers(task, undefined, "Clocked out automatically — the task was completed.");
       const updated = await db.updateTask(input.id, { status: "completed", completedAt: new Date().toISOString() });
+      await logAudit({ userId: ctx.user.id, action: "task_complete", entityType: "task", entityId: input.id, changes: { jobId: task.jobId, name: task.name }, ipAddress: ctx.req?.ip || null });
       if (updated?.jobId) await maybeAutoCompleteJobFromTasks(updated.jobId);
       return updated;
     } catch (error) {
@@ -363,6 +383,7 @@ export const tasksRouter = router({
       await db.updateJob(job.id, { status: "in_progress", completedAt: null });
       await (await import("../_core/taskRules")).resolveTask(`JOB_NEEDS_FINAL_INVOICE:${job.id}`);
     }
+    await logAudit({ userId: ctx.user.id, action: "task_reopen", entityType: "task", entityId: input.id, changes: { jobId: task.jobId, name: task.name }, ipAddress: ctx.req?.ip || null });
     // Work that had already started is paused, not reset; a task that never started goes back to Not Started.
     return await db.updateTask(
       input.id,
@@ -390,7 +411,9 @@ export const tasksRouter = router({
 
   delete: staffProcedure.input(z.object({ id: z.number() })).mutation(async ({ input, ctx }) => {
     try {
+      const doomed = await db.getTaskById(input.id);
       await db.deleteTask(input.id);
+      await logAudit({ userId: ctx.user.id, action: "delete", entityType: "task", entityId: input.id, changes: doomed ? { jobId: doomed.jobId, name: doomed.name, status: doomed.status } : null, ipAddress: ctx.req?.ip || null });
       return { success: true } as const;
     } catch (error) {
       console.error("Error deleting task:", error);

@@ -799,6 +799,35 @@ export async function getStaleActiveTimeEntries(maxHours: number) {
     .where(and(isNull(timeEntries.clockOutTime), isNotNull(timeEntries.clockInTime), lt(timeEntries.clockInTime, cutoff)));
 }
 
+/** Everyone clocked in right now (including via a task's Start button), with
+ * the employee, job and task they're on — what the admin "Working now" panel shows. */
+export async function getActiveTimeEntriesWithDetails() {
+  const open = await db
+    .select()
+    .from(timeEntries)
+    .where(and(isNull(timeEntries.clockOutTime), isNotNull(timeEntries.clockInTime)))
+    .orderBy(asc(timeEntries.clockInTime));
+  const out = [];
+  for (const entry of open) {
+    const [employee] = await db.select().from(employees).where(eq(employees.id, entry.employeeId)).limit(1);
+    const job = entry.jobId ? await getJobById(entry.jobId) : null;
+    const task = entry.taskId ? await getTaskById(entry.taskId) : null;
+    out.push({
+      id: entry.id,
+      employeeId: entry.employeeId,
+      employeeName: employee?.name ?? `Employee #${entry.employeeId}`,
+      jobId: entry.jobId,
+      jobNumber: job?.jobNumber ?? null,
+      jobDescription: job?.description ?? null,
+      taskId: entry.taskId,
+      taskName: task?.name ?? null,
+      clockInTime: entry.clockInTime,
+      isInternalCost: !!entry.isInternalCost,
+    });
+  }
+  return out;
+}
+
 export async function getActiveTimeEntry(employeeId: number) {
   const rows = await db
     .select()
@@ -1974,7 +2003,7 @@ export async function deleteStaffTask(id: number) {
 
 export async function getMorningBriefingData() {
   const todayStr = new Date().toISOString().slice(0, 10);
-  const [jobs, quotes, invoices, inventory, materialReqs, customers, allStaffTasks] = await Promise.all([
+  const [jobs, quotes, invoices, inventory, materialReqs, customers, allStaffTasks, staffUsers] = await Promise.all([
     getJobs(),
     getQuotes(),
     getAllInvoices(),
@@ -1982,6 +2011,7 @@ export async function getMorningBriefingData() {
     getMaterialRequests(),
     getCustomers(),
     getStaffTasks(),
+    getStaffUsers(),
   ]);
   const customersById = new Map(customers.map((c) => [c.id, c]));
 
@@ -1994,8 +2024,19 @@ export async function getMorningBriefingData() {
   const pendingMaterialRequests = materialReqs.filter((r) => r.status === "pending");
   const unassignedTasks = allStaffTasks.filter((t) => t.ownerId == null && t.status !== "completed" && t.status !== "cancelled");
 
+  const openStaffTasks = allStaffTasks.filter((t) => t.status !== "completed" && t.status !== "cancelled");
+  const staffById = new Map(staffUsers.map((u) => [u.id, u.name]));
+
   return {
     generatedAt: new Date().toISOString(),
+    taskCentre: openStaffTasks.map((t) => ({
+      title: t.title,
+      priority: t.priority,
+      status: t.status,
+      dueDate: t.dueDate,
+      ownerName: t.ownerId != null ? staffById.get(t.ownerId) || null : null,
+      overdue: !!t.dueDate && t.dueDate < todayStr,
+    })),
     jobsOverdue: jobsOverdue.map((j) => ({ jobNumber: j.jobNumber, customerName: customersById.get(j.customerId)?.name || "Unknown", dueDate: j.dueDate })),
     jobsToday: jobsToday.map((j) => ({ jobNumber: j.jobNumber, customerName: customersById.get(j.customerId)?.name || "Unknown" })),
     quotesAwaiting: quotesAwaiting.map((q) => ({ quoteNumber: q.quoteNumber, amount: q.totalAmount || 0 })),

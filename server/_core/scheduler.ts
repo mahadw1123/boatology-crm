@@ -87,14 +87,17 @@ async function runScheduledTaskRules() {
   }
 }
 
-const MAX_SHIFT_HOURS = 8;
+// Backstop only: the end-of-day clock-out below (5pm by default) handles the
+// normal case, so this must be longer than any real working day or it would
+// close early starters before 5pm. It catches entries started after the cut-off.
+const MAX_SHIFT_HOURS = 12;
 
 /** A forgotten clock-out otherwise sits open forever, silently inflating
  * whatever job it's tied to by a full extra day (or more) of labour cost
  * every time someone looks at it — this is the same bug class as the
  * corrupted-hours issue fixed earlier (computing hours from a clock-in
  * that was never properly closed), just the "still happening" version.
- * Caps any entry open longer than a standard shift at exactly 8 hours,
+ * Caps any entry open longer than the backstop at exactly that many hours,
  * clocked out at the point it actually hit that mark — not "now", which
  * would just re-introduce a smaller version of the same inflation. */
 async function runScheduledAutoClockOut() {
@@ -102,7 +105,7 @@ async function runScheduledAutoClockOut() {
     const stale = await db.getStaleActiveTimeEntries(MAX_SHIFT_HOURS);
     for (const entry of stale) {
       const clockOutTime = new Date(new Date(entry.clockInTime!).getTime() + MAX_SHIFT_HOURS * 60 * 60 * 1000).toISOString();
-      const note = "Auto clocked out after 8 hours — no manual clock-out was recorded.";
+      const note = `Auto clocked out after ${MAX_SHIFT_HOURS} hours — no manual clock-out was recorded.`;
       await db.updateTimeEntry(entry.id, {
         clockOutTime,
         hoursWorked: MAX_SHIFT_HOURS,
@@ -114,6 +117,69 @@ async function runScheduledAutoClockOut() {
   } catch (error) {
     console.error("[Scheduler] Auto clock-out sweep failed:", error);
     await recordHeartbeat("auto_clock_out", "failed", error instanceof Error ? error.message : "Unknown error");
+  }
+}
+
+/** The UTC instant at which a given wall-clock time happens in `timeZone`
+ * on the calendar day (YYYY-MM-DD) — handles daylight saving. */
+export function zonedTimeToUtcMs(dateStr: string, hhmm: string, timeZone: string): number {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const [hh, mm] = hhmm.split(":").map(Number);
+  const asUtc = Date.UTC(y, m - 1, d, hh, mm);
+  const offsetAt = (ms: number) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(new Date(ms));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)!.value);
+    return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - ms;
+  };
+  let guess = asUtc - offsetAt(asUtc);
+  guess = asUtc - offsetAt(guess);
+  return guess;
+}
+
+function localDateString(ms: number, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+
+/** End-of-day clock-out: anyone still clocked in once the cut-off time (5pm
+ * by default) has passed is clocked out AT the cut-off — not at whenever this
+ * ran — on the day they clocked in. Anything started after the cut-off is
+ * left to the 8-hour sweep above. Tasks they were running are paused so they
+ * show "Resume" the next morning instead of looking like they're still live. */
+export async function runScheduledEndOfDayClockOut(nowMs: number = Date.now()) {
+  try {
+    const timezone = ENV.schedulerTimezone;
+    const open = await db.getActiveTimeEntriesWithDetails();
+    let closed = 0;
+    for (const entry of open) {
+      const clockInMs = Date.parse(entry.clockInTime!);
+      const cutoffMs = zonedTimeToUtcMs(localDateString(clockInMs, timezone), ENV.autoClockOutTime, timezone);
+      if (nowMs < cutoffMs || clockInMs >= cutoffMs) continue;
+      const hours = Math.round(((cutoffMs - clockInMs) / 3600000) * 100) / 100;
+      const note = `Auto clocked out at ${ENV.autoClockOutTime} — no manual clock-out was recorded.`;
+      const existing = await db.getTimeEntryById(entry.id);
+      await db.updateTimeEntry(entry.id, {
+        clockOutTime: new Date(cutoffMs).toISOString(),
+        hoursWorked: hours,
+        notes: existing?.notes ? `${existing.notes}\n${note}` : note,
+      });
+      closed++;
+      if (entry.taskId) {
+        const task = await db.getTaskById(entry.taskId);
+        if (task && task.status === "in_progress") {
+          const stillOpen = (await db.getTimeEntriesByJob(task.jobId)).some((e) => e.taskId === task.id && e.clockInTime && !e.clockOutTime);
+          if (!stillOpen) await db.updateTask(task.id, { status: "paused", pausedAt: new Date(cutoffMs).toISOString() });
+        }
+      }
+    }
+    if (closed > 0) console.log(`[Scheduler] End-of-day clock-out closed ${closed} open time entr${closed === 1 ? "y" : "ies"}.`);
+    await recordHeartbeat("end_of_day_clock_out", "ok", `${closed} closed.`);
+    return closed;
+  } catch (error) {
+    console.error("[Scheduler] End-of-day clock-out failed:", error);
+    await recordHeartbeat("end_of_day_clock_out", "failed", error instanceof Error ? error.message : "Unknown error");
+    return 0;
   }
 }
 
@@ -224,6 +290,12 @@ export function startScheduler() {
   // this makes it happen on its own instead of just reminding someone.
   cron.schedule("*/30 * * * *", runScheduledAutoClockOut, { timezone });
 
+  // Every 5 minutes: once the end-of-day cut-off (5pm by default, set with
+  // AUTO_CLOCK_OUT_TIME) has passed, clock out anyone still clocked in. Runs
+  // repeatedly rather than once at 5:00 so a server restart or a brief
+  // outage around that time can't leave anyone clocked in overnight.
+  cron.schedule("*/5 * * * *", () => void runScheduledEndOfDayClockOut(), { timezone });
+
   // 3:00am daily: an off-server database backup, emailed to whoever's
   // configured in Administration → Settings. Quiet no-op until a recipient
   // is actually set, so this is safe to ship without forcing setup first.
@@ -240,5 +312,6 @@ export const _internal = {
   runScheduledReconciliation,
   runScheduledTaskRules,
   runScheduledAutoClockOut,
+  runScheduledEndOfDayClockOut,
   runScheduledDatabaseBackup,
 };

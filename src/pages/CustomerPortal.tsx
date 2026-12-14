@@ -14,10 +14,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
 import { useJobDisplayName } from "@/lib/jobNaming";
-import { CheckCircle, Clock, FileText, XCircle, Star, CreditCard, LogOut, MessageCircle } from "lucide-react";
+import { CheckCircle, Clock, FileText, XCircle, Star, Landmark, LogOut, MessageCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { InvoicePaymentDialog } from "@/components/InvoicePaymentDialog";
 import { PhotoGallery } from "@/components/PhotoGallery";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { BoatologyLogo } from "@/components/BoatologyLogo";
@@ -78,6 +77,19 @@ export default function CustomerPortal() {
   }, [quoteIdFromLink, quotesQuery.isLoading, quotesQuery.isSuccess, quotes]);
   const jobIds = jobs.map((j: any) => j.id);
   const progressQuery = trpc.tasks.progressForJobs.useQuery(jobIds, { enabled: jobIds.length > 0 });
+
+  // Task names and status only (internal notes, hours and assignees stay private).
+  const taskListQuery = trpc.tasks.listForCustomer.useQuery(jobIds, { enabled: jobIds.length > 0 });
+  const tasksByJob = new Map<number, any[]>();
+  for (const t of (taskListQuery.data as any[]) || []) {
+    tasksByJob.set(t.jobId, [...(tasksByJob.get(t.jobId) || []), t]);
+  }
+  const customerTaskLabels: Record<string, { label: string; cls: string }> = {
+    not_started: { label: "Not started", cls: "bg-slate-100 text-slate-700" },
+    in_progress: { label: "In progress", cls: "bg-blue-100 text-blue-700" },
+    paused: { label: "On hold", cls: "bg-amber-100 text-amber-700" },
+    completed: { label: "Done", cls: "bg-emerald-100 text-emerald-700" },
+  };
 
   const getJobProgress = (jobId: number) => {
     const p = (progressQuery.data as any)?.[jobId];
@@ -487,6 +499,25 @@ export default function CustomerPortal() {
                       </div>
                     </div>
 
+                    {(tasksByJob.get(job.id) || []).length > 0 && (
+                      <div className="mt-4">
+                        <p className="mb-2 text-sm font-medium text-slate-700">Task list</p>
+                        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                          {(tasksByJob.get(job.id) || []).map((task: any) => {
+                            const meta = customerTaskLabels[task.status] || customerTaskLabels.not_started;
+                            return (
+                              <li key={task.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                                <span className={`min-w-0 truncate text-sm ${task.status === "completed" ? "text-slate-500 line-through" : "text-slate-900"}`}>
+                                  {task.name}
+                                </span>
+                                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${meta.cls}`}>{meta.label}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
                     {job.description && (
                       <div className="mt-4 p-3 bg-slate-50 rounded-lg">
                         <p className="text-sm text-slate-600">
@@ -680,7 +711,6 @@ function InvoicesTab({ initialInvoiceId }: { initialInvoiceId: number | null }) 
   const invoicesQuery = trpc.invoices.listMine.useQuery();
   const paymentConfigQuery = trpc.invoices.paymentConfig.useQuery();
   const utils = trpc.useUtils();
-  const [payDialogInvoiceId, setPayDialogInvoiceId] = useState<number | null>(null);
 
   const claimDiscountMutation = trpc.invoices.claimReviewDiscount.useMutation({
     onSuccess: () => {
@@ -710,9 +740,6 @@ function InvoicesTab({ initialInvoiceId }: { initialInvoiceId: number | null }) 
     window.setTimeout(() => {
       document.getElementById(`invoice-${initialInvoiceId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 0);
-    if (linkedInvoice.status === "sent" && (!linkedInvoice.requiresApproval || linkedInvoice.approvedAt)) {
-      setPayDialogInvoiceId(initialInvoiceId);
-    }
   }, [initialInvoiceId, invoices]);
 
   if (invoicesQuery.isLoading) {
@@ -876,46 +903,45 @@ function InvoicesTab({ initialInvoiceId }: { initialInvoiceId: number | null }) 
             )}
 
             {inv.status === "sent" && (!inv.requiresApproval || inv.approvedAt) && (
-              <>
-                <Button
-                  className="mt-4 w-full bg-navy hover:bg-navy-700"
-                  onClick={() => setPayDialogInvoiceId(inv.id)}
-                  disabled={!paymentConfigQuery.data?.configured}
-                >
-                  <CreditCard className="mr-2 h-4 w-4" />
-                  {paymentConfigQuery.data?.configured ? "Pay now" : "Online payment not set up yet"}
-                </Button>
-                <XeroPayLink invoiceId={inv.id} />
-                {!paymentConfigQuery.data?.configured && (
-                  <p className="mt-2 text-xs text-amber-700">
-                    Contact the office for a bank-transfer or manual payment option while online payment is unavailable.
-                  </p>
-                )}
-              </>
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <Landmark className="h-4 w-4" />
+                  Pay by bank transfer
+                </p>
+                {(() => {
+                  const bank = paymentConfigQuery.data?.bankDetails;
+                  if (!bank) return <p className="text-sm text-slate-500">Loading payment details…</p>;
+                  const rows: [string, string][] = [
+                    ["Amount due", `$${Number(inv.totalDue ?? 0).toFixed(2)}`],
+                    ["Account name", bank.accountName],
+                    ["BSB", bank.bsb],
+                    ["Account number", bank.accountNumber],
+                    ["Reference", inv.invoiceNumber || `Invoice ${inv.id}`],
+                  ];
+                  return (
+                    <>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                        {rows.map(([label, value]) => (
+                          <div key={label} className="contents">
+                            <dt className="text-slate-600">{label}</dt>
+                            <dd className="font-medium text-slate-900">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p className="mt-3 text-xs text-slate-600">
+                        Please use the reference above, then email your receipt to{" "}
+                        <a className="underline" href={`mailto:${bank.receiptEmail}`}>{bank.receiptEmail}</a>. Your invoice is marked paid once we see the payment.
+                      </p>
+                    </>
+                  );
+                })()}
+              </div>
             )}
           </div>
         </Card>
       ))}
 
-      <InvoicePaymentDialog
-        invoiceId={payDialogInvoiceId}
-        open={!!payDialogInvoiceId}
-        onOpenChange={(open) => !open && setPayDialogInvoiceId(null)}
-        onPaid={() => utils.invoices.listMine.invalidate()}
-      />
+
     </>
-  );
-}
-
-
-function XeroPayLink({ invoiceId }: { invoiceId: number }) {
-  const query = trpc.invoices.xeroPayLink.useQuery({ invoiceId }, { staleTime: 60_000, retry: false });
-  if (!query.data?.url) return null;
-  return (
-    <a href={query.data.url} target="_blank" rel="noreferrer" className="mt-2 block">
-      <Button variant="outline" className="w-full">
-        Pay via Xero
-      </Button>
-    </a>
   );
 }

@@ -1,4 +1,6 @@
 import express from "express";
+import { BANK_DETAILS } from "./_core/bank";
+import { drawLogoTopRight } from "./_core/pdfLogo";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -22,7 +24,7 @@ import crypto from "crypto";
 import { captureSystemError } from "./_core/monitoring";
 import { canViewDocument } from "./_core/documentAccess";
 import { uploadsDir } from "./_core/paths";
-import { isAccessAllowed } from "./_core/accessControl";
+import { isAccessAllowed, isGrantedToTechnician } from "./_core/accessControl";
 import { isFinanceStaff } from "./_core/permissions";
 
 runMigrations();
@@ -187,6 +189,13 @@ async function refuseIfAccessSwitchedOff(
   if (await isAccessAllowed(user.role, path, type)) return false;
   apiError(res, 403, "An administrator has turned off this kind of access for your account. Ask them to change it in Administration → Access.", "Dashboard", "/");
   return true;
+}
+
+// A technician an admin has granted this area to is treated as office staff
+// for that request (same rule as the API middleware). Returns a copy.
+async function withTechnicianGrant<T extends { role: string }>(user: T | null, path: string, type: "query" | "mutation"): Promise<T | null> {
+  if (user && (await isGrantedToTechnician(user.role, path, type))) return { ...user, role: "office_staff" };
+  return user;
 }
 
 function stripeObjectId(value: string | { id: string } | null | undefined): string | null {
@@ -680,7 +689,7 @@ app.get("/api/admin/download-database", async (req, res) => {
 });
 
 app.get("/api/quotes/:id/pdf", async (req, res) => {
-  const user = await requireAuthUser(req);
+  const user = await withTechnicianGrant(await requireAuthUser(req), "quotes.pdf", "query");
   if (!user) {
     apiError(res, 401, "Your session has expired. Sign in again before downloading a quote.", "Sign in", "/");
     return;
@@ -722,7 +731,8 @@ app.get("/api/quotes/:id/pdf", async (req, res) => {
   res.setHeader("Content-Disposition", `inline; filename="${(quote.quoteNumber || `quote-${quote.id}`).replace(/[^A-Za-z0-9._-]/g, "_")}.pdf"`);
   doc.pipe(res);
 
-  doc.fontSize(22).fillColor("#0B2341").text(business.legalName || companyName);
+  drawLogoTopRight(doc, 545, 40);
+  doc.fontSize(22).fillColor("#0B2341").text(business.legalName || companyName, 50, 50, { width: 380 });
   const businessLines = [
     business.abn ? `ABN ${business.abn}` : "",
     business.address,
@@ -797,7 +807,7 @@ app.get("/api/quotes/:id/pdf", async (req, res) => {
 });
 
 app.get("/api/invoices/:id/pdf", async (req, res) => {
-  const user = await requireAuthUser(req);
+  const user = await withTechnicianGrant(await requireAuthUser(req), "invoices.pdf", "query");
   if (!user) {
     apiError(res, 401, "Your session has expired. Sign in again before opening an invoice.", "Sign in", "/");
     return;
@@ -840,7 +850,8 @@ app.get("/api/invoices/:id/pdf", async (req, res) => {
   res.setHeader("Content-Disposition", `inline; filename="${(invoice.invoiceNumber || `invoice-${invoice.id}`).replace(/[^A-Za-z0-9._-]/g, "_")}.pdf"`);
   doc.pipe(res);
 
-  doc.fontSize(22).fillColor("#0B2341").text(business.legalName || companyName);
+  drawLogoTopRight(doc, 545, 40);
+  doc.fontSize(22).fillColor("#0B2341").text(business.legalName || companyName, 50, 50, { width: 380 });
   const businessLines = [business.abn ? `ABN ${business.abn}` : "", business.address, business.email].filter(Boolean);
   if (businessLines.length > 0) {
     doc.fontSize(9).fillColor("#666");
@@ -928,18 +939,18 @@ app.get("/api/invoices/:id/pdf", async (req, res) => {
     doc.moveDown(1.5);
     doc.fontSize(10).fillColor("#0B2341").text("Payment details", 50);
     doc.fillColor("#333").fontSize(9);
-    doc.text("Payment methods: Bank transfer, Credit card");
-    doc.text("Account name: Boatology Marine Services");
-    doc.text("BSB: 067-873   Account number: 2218 6022");
+    doc.text("Payment method: Bank transfer");
+    doc.text(`Account name: ${BANK_DETAILS.accountName}`);
+    doc.text(`BSB: ${BANK_DETAILS.bsb}   Account number: ${BANK_DETAILS.accountNumber}`);
     doc.text(`Payment due by: ${termsDays > 0 ? dueDate.toLocaleDateString("en-AU") : "on receipt"}`);
-    doc.text("Please email your payment receipt to marineservices@boatology.com.au");
+    doc.text(`Please email your payment receipt to ${BANK_DETAILS.receiptEmail}`);
   }
   doc.end();
 });
 
 // Employee timesheet for a chosen period (from/to are inclusive YYYY-MM-DD dates).
 app.get("/api/timesheets/pdf", async (req, res) => {
-  const user = await requireAuthUser(req);
+  const user = await withTechnicianGrant(await requireAuthUser(req), "timesheets.pdf", "query");
   if (!user) {
     apiError(res, 401, "Your session has expired. Sign in again before downloading a timesheet.", "Sign in", "/");
     return;
@@ -1036,7 +1047,7 @@ app.get("/api/timesheets/pdf", async (req, res) => {
 });
 
 app.get("/api/reports/morning-briefing.pdf", async (req, res) => {
-  const user = await requireAuthUser(req);
+  const user = await withTechnicianGrant(await requireAuthUser(req), "reports.pdf", "query");
   if (!user) {
     apiError(res, 401, "Your session has expired. Sign in again before downloading a report.", "Sign in", "/");
     return;
@@ -1209,7 +1220,7 @@ const reportPdfHandlers: Record<string, (req: any) => Promise<{ title: string; s
 };
 
 app.get("/api/reports/:reportType.pdf", async (req, res) => {
-  const user = await requireAuthUser(req);
+  const user = await withTechnicianGrant(await requireAuthUser(req), "reports.pdf", "query");
   if (!user) {
     apiError(res, 401, "Your session has expired. Sign in again before downloading a report.", "Sign in", "/");
     return;

@@ -241,6 +241,96 @@ export const analyticsRouter = router({
     }
   }),
 
+  // Everything the home-screen board needs that the other dashboard queries don't
+  // already give: every open job with who/due/status/progress, the 7-day
+  // technician timeline, and a few small counts. Read-only.
+  dashboardBoard: staffProcedure.query(async ({ ctx }) => {
+    try {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const days = Array.from({ length: 7 }, (_, i) => new Date(Date.now() + i * 86400000).toISOString().slice(0, 10));
+
+      const [jobs, vessels, technicians, assignments, schedules, messages, invoices] = await Promise.all([
+        db.getJobs(),
+        db.getVessels(),
+        db.getEmployees("technician"),
+        db.getAllJobAssignments(),
+        db.getSchedules(),
+        db.getCustomerMessages(),
+        db.getAllInvoices(),
+      ]);
+      const vesselName = new Map(vessels.map((v) => [v.id, v.name]));
+      const employeeName = new Map(technicians.map((t) => [t.id, t.name]));
+
+      const openJobs = jobs.filter((j) => j.status !== "closed" && j.status !== "cancelled");
+      const tasks = await db.getTasksForJobs(openJobs.map((j) => j.id));
+      const tasksByJob = new Map<number, { done: number; total: number }>();
+      for (const t of tasks) {
+        const entry = tasksByJob.get(t.jobId) || { done: 0, total: 0 };
+        entry.total += 1;
+        if (t.status === "completed") entry.done += 1;
+        tasksByJob.set(t.jobId, entry);
+      }
+
+      const milestones = openJobs
+        .map((j) => {
+          const t = tasksByJob.get(j.id) || { done: 0, total: 0 };
+          const progress = j.status === "completed" ? 100 : t.total ? Math.round((t.done / t.total) * 100) : 0;
+          return {
+            id: j.id,
+            jobNumber: j.jobNumber,
+            boat: (j.vesselId && vesselName.get(j.vesselId)) || null,
+            who: assignments.filter((a) => a.jobId === j.id).map((a) => employeeName.get(a.employeeId)).filter((n): n is string => !!n),
+            dueDate: j.dueDate || null,
+            status: j.status,
+            workFinished: !!j.workFinishedAt && j.status !== "completed",
+            progress,
+            tasksDone: t.done,
+            tasksTotal: t.total,
+          };
+        })
+        .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || (a.jobNumber || "").localeCompare(b.jobNumber || ""))
+        .slice(0, 12);
+
+      const jobNumberById = new Map(jobs.map((j) => [j.id, j.jobNumber]));
+      const timeline = {
+        days,
+        technicians: technicians.filter((t) => t.isActive !== false).map((t) => ({ id: t.id, name: t.name })),
+        entries: schedules
+          .filter((sc) => sc.employeeId && sc.status !== "cancelled" && sc.scheduledDate >= days[0] && sc.scheduledDate <= days[6])
+          .map((sc) => ({ employeeId: sc.employeeId as number, date: sc.scheduledDate, jobId: sc.jobId, jobNumber: jobNumberById.get(sc.jobId) || `#${sc.jobId}` })),
+      };
+
+      // Paid totals for the last 6 months, oldest first, for the little bar chart.
+      const monthKeys = Array.from({ length: 6 }, (_, i) => {
+        const d = new Date();
+        d.setUTCDate(1);
+        d.setUTCMonth(d.getUTCMonth() - (5 - i));
+        return d.toISOString().slice(0, 7);
+      });
+      const paidByMonth = monthKeys.map((month) => ({
+        month,
+        total: invoices
+          .filter((i) => i.status === "paid" && i.paidAt?.slice(0, 7) === month)
+          .reduce((sum, i) => sum + (i.totalDue || 0), 0),
+      }));
+
+      return {
+        milestones,
+        timeline,
+        paidByMonth,
+        counts: {
+          awaitingConfirmation: openJobs.filter((j) => j.workFinishedAt && j.status !== "completed").length,
+          unreadMessages: messages.filter((m) => m.status === "new").length,
+          extraWorkPending: openJobs.filter((j) => j.additionalWorkRequested && !j.additionalWorkApproved && !j.additionalWorkDeclined).length,
+          jobsThisWeek: jobs.filter((j) => j.dueDate && j.dueDate >= todayStr && j.dueDate <= days[6] && j.status !== "cancelled").length,
+        },
+      };
+    } catch (error) {
+      console.error("Error building dashboard board:", error);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    }
+  }),
+
   businessHealth: adminOrManagementProcedure.query(async ({ ctx }) => {
     try {
       const todayStr = new Date().toISOString().slice(0, 10);

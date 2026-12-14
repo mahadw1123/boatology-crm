@@ -31,6 +31,8 @@ export const ENV = {
   integrationEncryptionKey:
     process.env.INTEGRATION_ENCRYPTION_KEY || process.env.JWT_SECRET || "dev-secret-change-me-in-production-please",
 
+  // Card payments through Stripe stay off unless explicitly switched on: customers pay by bank transfer.
+  cardPaymentsEnabled: process.env.CARD_PAYMENTS_ENABLED === "true",
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || "",
   stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || "",
@@ -51,6 +53,9 @@ export const ENV = {
   // deployed for a business elsewhere, so the 7am briefing actually lands
   // at 7am local time rather than 7am server time (often UTC by default).
   schedulerTimezone: process.env.SCHEDULER_TIMEZONE || "Australia/Sydney",
+  // Time of day (HH:MM, in the scheduler timezone) when anyone still clocked
+  // in is automatically clocked out. Defaults to 5pm.
+  autoClockOutTime: /^\d{1,2}:\d{2}$/.test(process.env.AUTO_CLOCK_OUT_TIME || "") ? (process.env.AUTO_CLOCK_OUT_TIME as string) : "17:00",
 };
 
 // SECURITY: refuse to boot in production with the default JWT secret. That

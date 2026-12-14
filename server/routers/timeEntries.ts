@@ -3,7 +3,7 @@ import { z } from "zod";
 import { protectedProcedure, staffProcedure, adminOrManagementProcedure, router } from "../_core/trpc";
 import * as db from "../db";
 import { hasRole } from "../_core/permissions";
-import { technicianIsAssigned } from "./_shared";
+import { logAudit, technicianIsAssigned } from "./_shared";
 
 // ============================================================================
 // TIME ENTRIES ROUTER
@@ -32,6 +32,17 @@ export const timeEntriesRouter = router({
       return await db.getTimeEntriesByJob(input);
     } catch (error) {
       console.error("Error fetching time entries:", error);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    }
+  }),
+
+  // Live "who is working on what right now" for the office — shows up the
+  // moment a technician presses Start on a task or clocks in.
+  activeNow: staffProcedure.query(async () => {
+    try {
+      return await db.getActiveTimeEntriesWithDetails();
+    } catch (error) {
+      console.error("Error fetching active time entries:", error);
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     }
   }),
@@ -84,6 +95,7 @@ export const timeEntriesRouter = router({
             throw new TRPCError({ code: "BAD_REQUEST", message: "That task does not belong to the selected job." });
           }
         }
+        await logAudit({ userId: ctx.user.id, action: "time_entry_manual", entityType: "timeEntry", entityId: null, changes: { employeeId: input.employeeId, jobId: input.jobId ?? null, date: input.date, hoursWorked: input.hoursWorked ?? null } as any, ipAddress: ctx.req?.ip || null });
         return await db.createTimeEntry({
           ...input,
           jobId: input.jobId ?? null,
@@ -286,6 +298,13 @@ export const timeEntriesRouter = router({
           patch.hoursWorked = Math.round(hours * 100) / 100;
         }
         patch.isManualEntry = true;
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        for (const [key, value] of Object.entries(data)) {
+          const before = (existing as any)[key];
+          if (value !== undefined && before !== value) changes[key] = { from: before ?? null, to: value };
+        }
+        if (patch.hoursWorked !== undefined && patch.hoursWorked !== existing.hoursWorked) changes.hoursWorked = { from: existing.hoursWorked ?? null, to: patch.hoursWorked };
+        await logAudit({ userId: ctx.user.id, action: "time_entry_edit", entityType: "timeEntry", entityId: id, changes: { employeeId: existing.employeeId, ...changes } as any, ipAddress: ctx.req?.ip || null });
         return await db.updateTimeEntry(id, patch);
       } catch (error) {
         if (error instanceof TRPCError) throw error;

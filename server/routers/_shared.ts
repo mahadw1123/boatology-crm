@@ -78,6 +78,22 @@ export async function technicianAssignedJobs(employeeId: number | null) {
   return employeeId ? await db.getJobsForEmployee(employeeId) : [];
 }
 
+/** The business doesn't give discounts. A record that already carries one
+ * (older quotes/invoices) keeps it, but nobody can add or raise one. */
+export function assertNoNewDiscount(
+  newType: string | null | undefined,
+  newValue: number | null | undefined,
+  existingType: string | null | undefined = "none",
+  existingValue: number | null | undefined = 0
+) {
+  const typeChanged = newType !== undefined && newType !== null && newType !== (existingType || "none");
+  const valueChanged = newValue !== undefined && newValue !== null && Math.abs(newValue - (existingValue || 0)) > 0.001;
+  const stillNone = (newType === undefined || newType === null || newType === "none") && (newValue === undefined || newValue === null || newValue === 0);
+  if ((typeChanged || valueChanged) && !stillNone) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Discounts are not offered. Remove the discount and set the price you want to charge." });
+  }
+}
+
 export async function technicianCanAccessCustomer(employeeId: number | null, customerId: number) {
   return (await technicianAssignedJobs(employeeId)).some((job) => job.customerId === customerId);
 }

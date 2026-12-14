@@ -16,9 +16,10 @@ const ROLE_LABELS: Record<string, string> = {
 const ACTION_LABELS: Record<string, string> = { view: "View", add: "Add", edit: "Edit", delete: "Delete" };
 
 /**
- * Switch off view / add / edit / delete per role, per area of the app.
- * Everything starts ticked (= each role's normal access). Un-ticking only ever
- * removes access — it can't give a role something it never had. Admins always
+ * Per-role view / add / edit / delete switches per area. For management and office
+ * staff, unticking removes access; for technicians, ticking GRANTS access.
+ * (Management / office start ticked = their normal access; technicians start unticked.)
+ * Admins always
  * keep full access.
  */
 export function AccessControlCard() {
@@ -34,26 +35,44 @@ export function AccessControlCard() {
 
   const [role, setRole] = useState("office_staff");
   const [rules, setRules] = useState<Rules>({});
+  const [grants, setGrants] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
-    if (query.data) setRules(query.data.rules as Rules);
+    if (query.data) {
+      setRules(query.data.rules as Rules);
+      setGrants((query.data as any).technicianGrants || {});
+    }
   }, [query.data]);
 
   if (!query.data) return null;
   const { modules, actions, roles } = query.data;
 
+  // Technicians work the other way round from the other roles: a ticked box
+  // GIVES them office-level access to that area, on top of their own app.
+  const isGrantMode = role === "technician";
+
   const isOn = (moduleKey: string, action: string) => {
+    if (isGrantMode) return !!grants[moduleKey]?.includes(action);
     const set = rules[role]?.[moduleKey];
     return set ? set.includes(action) : true;
   };
 
   const toggle = (moduleKey: string, action: string) => {
+    if (isGrantMode) {
+      const current = grants[moduleKey] ?? [];
+      setGrants({ ...grants, [moduleKey]: current.includes(action) ? current.filter((a) => a !== action) : [...current, action] });
+      return;
+    }
     const current = rules[role]?.[moduleKey] ?? [...actions];
     const next = current.includes(action) ? current.filter((a) => a !== action) : [...current, action];
     setRules({ ...rules, [role]: { ...(rules[role] || {}), [moduleKey]: next } });
   };
 
   const resetRole = () => {
+    if (isGrantMode) {
+      setGrants({});
+      return;
+    }
     const { [role]: _removed, ...rest } = rules;
     setRules(rest);
   };
@@ -63,9 +82,18 @@ export function AccessControlCard() {
       <div className="p-6">
         <h2 className="mb-1 text-lg font-semibold text-slate-900">Who can see and change what</h2>
         <p className="mb-4 text-sm text-slate-600">
-          Choose a role, then untick anything they shouldn't be able to do in that area. Administrators always have full access, and
-          unticking never gives a role more than it already had.
+          For management and office staff, untick anything they shouldn't be able to do in an area. For technicians, tick the areas you want
+          to open up to them. Administrators always have full access. Pick a role below.
         </p>
+
+        {isGrantMode && (
+          <p className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+            For technicians, a ticked box <strong>gives</strong> them access. They always keep their own app (Today, Calendar, Timesheet and
+            Materials, limited to jobs assigned to them). Tick View on an area to add it to their menu, and Add / Edit / Delete to let them
+            make changes there. In a ticked area they see and work with the same records office staff do, not only their assigned jobs.
+            Nothing ticked means no extra access.
+          </p>
+        )}
 
         <div className="mb-4 flex flex-wrap gap-2">
           {roles.map((r) => (
@@ -103,7 +131,7 @@ export function AccessControlCard() {
         </div>
 
         <div className="mt-4 flex gap-2">
-          <Button className="bg-navy hover:bg-navy-700" onClick={() => saveMutation.mutate({ rules })} disabled={saveMutation.isPending}>
+          <Button className="bg-navy hover:bg-navy-700" onClick={() => saveMutation.mutate({ rules, technicianGrants: grants })} disabled={saveMutation.isPending}>
             {saveMutation.isPending ? "Saving..." : "Save access settings"}
           </Button>
           <Button variant="outline" onClick={resetRole}>

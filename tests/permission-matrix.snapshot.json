@@ -645,6 +645,25 @@
    "admin": "allow"
   }
  },
+ "analytics.dashboardBoard": {
+  "type": "query",
+  "own": {
+   "anonymous": "deny",
+   "customer": "deny",
+   "technician": "deny",
+   "office_staff": "allow",
+   "management": "allow",
+   "admin": "allow"
+  },
+  "foreign": {
+   "anonymous": "deny",
+   "customer": "deny",
+   "technician": "deny",
+   "office_staff": "allow",
+   "management": "allow",
+   "admin": "allow"
+  }
+ },
  "analytics.jobCompletion": {
   "type": "query",
   "own": {
@@ -4008,6 +4027,25 @@
    "admin": "allow"
   }
  },
+ "tasks.listForCustomer": {
+  "type": "query",
+  "own": {
+   "anonymous": "deny",
+   "customer": "allow",
+   "technician": "deny",
+   "office_staff": "deny",
+   "management": "deny",
+   "admin": "deny"
+  },
+  "foreign": {
+   "anonymous": "deny",
+   "customer": "allow",
+   "technician": "deny",
+   "office_staff": "deny",
+   "management": "deny",
+   "admin": "deny"
+  }
+ },
  "tasks.listForJob": {
   "type": "query",
   "own": {
@@ -4166,6 +4204,25 @@
    "anonymous": "deny",
    "customer": "deny",
    "technician": "allow",
+   "office_staff": "allow",
+   "management": "allow",
+   "admin": "allow"
+  },
+  "foreign": {
+   "anonymous": "deny",
+   "customer": "deny",
+   "technician": "deny",
+   "office_staff": "allow",
+   "management": "allow",
+   "admin": "allow"
+  }
+ },
+ "timeEntries.activeNow": {
+  "type": "query",
+  "own": {
+   "anonymous": "deny",
+   "customer": "deny",
+   "technician": "deny",
    "office_staff": "allow",
    "management": "allow",
    "admin": "allow"

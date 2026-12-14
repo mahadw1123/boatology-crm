@@ -7,7 +7,7 @@ import { sendEmail, emailTemplates } from "../_core/email";
 import { assertQuoteIsSent } from "../_core/workflow";
 import { isFinanceStaff } from "../_core/permissions";
 import { ENV } from "../_core/env";
-import { createInvoiceWithGeneratedNumber, emailErrorMessage, formatSequenceNumber, logAudit, logCreateAudit, logCustomerEmail, nextSequenceFor, safeDeleteMessage, technicianAssignedJobs, technicianCanAccessQuote } from "./_shared";
+import { createInvoiceWithGeneratedNumber, emailErrorMessage, formatSequenceNumber, logAudit, logCreateAudit, logCustomerEmail, assertNoNewDiscount, nextSequenceFor, safeDeleteMessage, technicianAssignedJobs, technicianCanAccessQuote } from "./_shared";
 
 /**
  * When a quote is sent, its date becomes the send date (not the day the draft was
@@ -313,6 +313,7 @@ export const quotesRouter = router({
     )
     .mutation(async ({ input: rawInput, ctx }) => {
       const { saveAsDraft, ...input } = rawInput;
+      assertNoNewDiscount(input.discountType, input.discountValue);
 
       const customer = await db.getCustomerById(input.customerId);
       if (!customer) throw new TRPCError({ code: "BAD_REQUEST", message: "That customer doesn't exist." });
@@ -419,6 +420,7 @@ export const quotesRouter = router({
 
       const source = await db.getQuoteById(input.quoteId);
       if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "Quote not found." });
+      assertNoNewDiscount(input.discountType, input.discountValue, source.discountType, source.discountValue);
       if (source.status === "draft") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "A draft quote can just be edited directly — revisions are for quotes that have already been sent." });
       }
@@ -619,6 +621,7 @@ export const quotesRouter = router({
           }
         } else {
           if (!isFinanceStaff(ctx.user.role)) throw new TRPCError({ code: "FORBIDDEN" });
+          assertNoNewDiscount(data.discountType, data.discountValue, existingQuote.discountType, existingQuote.discountValue);
           if (data.status !== undefined) assertValidQuoteStatusTransition(existingQuote.status, data.status);
 
           const financialChanged = data.lineItems !== undefined || data.laborCost !== undefined || data.partsCost !== undefined || data.totalAmount !== undefined || data.taxMode !== undefined || data.discountType !== undefined || data.discountValue !== undefined;

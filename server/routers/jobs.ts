@@ -17,6 +17,7 @@ function scopedJobView(job: NonNullable<Awaited<ReturnType<typeof db.getJobById>
     additionalWorkRequested: job.additionalWorkRequested, additionalWorkApproved: job.additionalWorkApproved,
     additionalWorkDeclined: job.additionalWorkDeclined, additionalWorkNotes: job.additionalWorkNotes,
     additionalWorkDeclineReason: job.additionalWorkDeclineReason,
+    workFinishedAt: job.workFinishedAt,
   };
 }
 
@@ -295,6 +296,9 @@ export const jobsRouter = router({
         vesselId: z.number().optional(),
         assignedUserId: z.number().nullable().optional(),
         notifyTechnician: z.boolean().default(false),
+        // The job's `updatedAt` as the person last saw it. If someone else saved
+        // since, the save is refused instead of silently overwriting their edit.
+        expectedUpdatedAt: z.string().max(100).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -302,9 +306,15 @@ export const jobsRouter = router({
         throw new TRPCError({ code: "FORBIDDEN" });
       }
       try {
-        const { id, notifyTechnician, ...data } = input;
+        const { id, notifyTechnician, expectedUpdatedAt, ...data } = input;
         const existingJob = await db.getJobById(id);
         if (!existingJob) throw new TRPCError({ code: "NOT_FOUND", message: "Job not found." });
+        if (expectedUpdatedAt && existingJob.updatedAt && expectedUpdatedAt !== existingJob.updatedAt) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Someone else changed this job while you were editing. Refresh the page to see their changes, then make your edit again.",
+          });
+        }
 
         if (ctx.user.role === "technician") {
           if (!(await technicianIsAssigned(ctx.user.employeeId, id))) {
@@ -347,6 +357,33 @@ export const jobsRouter = router({
         }
         if (data.status !== undefined) {
           assertValidJobStatusTransition(existingJob.status, data.status);
+        }
+        // A technician finishing the work does not complete the job: it flags it
+        // for the office, who confirm before the customer is told anything.
+        if (ctx.user.role === "technician" && data.status === "completed" && existingJob.status !== "completed") {
+          const openTasks = (await db.getTasksForJob(id)).filter((t) => t.status !== "completed");
+          if (openTasks.length > 0) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `This job still has ${openTasks.length} task${openTasks.length === 1 ? "" : "s"} not marked complete. Finish them first.`,
+            });
+          }
+          const { status: _ignoredStatus, ...rest } = data;
+          await db.updateJob(id, { ...rest, workFinishedAt: new Date().toISOString(), workFinishedBy: ctx.user.id });
+          const staff = await db.getStaffUsers();
+          const recipients = existingJob.assignedUserId ? staff.filter((s) => s.id === existingJob.assignedUserId || s.role === "admin") : staff;
+          for (const s of recipients) {
+            await db.createNotification({
+              userId: s.id,
+              type: "system",
+              title: `Work finished, please confirm: ${existingJob.jobNumber}`,
+              message: `${ctx.user.name || "A technician"} says the work is finished. Check it, then mark the job Completed to tell the customer.`,
+              relatedEntityType: "job",
+              relatedEntityId: existingJob.id,
+            });
+          }
+          await logAudit({ userId: ctx.user.id, action: "work_finished", entityType: "job", entityId: id, changes: null, ipAddress: ctx.req?.ip || null });
+          return await db.getJobById(id);
         }
         let patchCompletedReset = false;
         if (data.status === "completed" && existingJob.status !== "completed") {
@@ -393,6 +430,8 @@ export const jobsRouter = router({
         const enteringCompleted = data.status === "completed" && existingJob.status !== "completed";
         const patch: Record<string, unknown> = { ...data };
         if (patchCompletedReset) patch.completedAt = null;
+        // Work going back on means the earlier "finished" flag no longer applies.
+        if (data.status === "in_progress" || data.status === "scheduled" || data.status === "created") patch.workFinishedAt = null;
         // Only stamp completedAt the moment a job first becomes completed —
         // closing it afterward (completed → closed is the only way in here)
         // must not overwrite the real completion date with today's date.
@@ -408,6 +447,16 @@ export const jobsRouter = router({
         }
         await db.updateJob(id, patch);
         const job = await db.getJobById(id);
+
+        // Who changed what, from what to what.
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        for (const [key, value] of Object.entries(data)) {
+          const before = (existingJob as any)[key];
+          if (value !== undefined && before !== value) changes[key] = { from: before ?? null, to: value };
+        }
+        if (Object.keys(changes).length > 0) {
+          await logAudit({ userId: ctx.user.id, action: data.status && data.status !== existingJob.status ? "job_status_change" : "update", entityType: "job", entityId: id, changes: changes as any, ipAddress: ctx.req?.ip || null });
+        }
 
         if (job && notifyTechnician) {
           const assignments = await db.getJobAssignments(job.id);
@@ -486,6 +535,7 @@ export const jobsRouter = router({
           });
         }
         const assignment = await db.assignJobToEmployee(input.jobId, input.employeeId);
+        await logAudit({ userId: ctx.user.id, action: "assign_technician", entityType: "job", entityId: input.jobId, changes: { employeeId: input.employeeId } as any, ipAddress: ctx.req?.ip || null });
         await notifyTechnicianOfJob(
           input.employeeId,
           "job_assigned",
@@ -538,6 +588,7 @@ export const jobsRouter = router({
     try {
       const assignment = await db.getJobAssignmentById(input.assignmentId);
       await db.unassignJobFromEmployee(input.assignmentId);
+      await logAudit({ userId: ctx.user.id, action: "unassign_technician", entityType: "job", entityId: assignment?.jobId ?? null, changes: { employeeId: assignment?.employeeId ?? null } as any, ipAddress: ctx.req?.ip || null });
       if (assignment) {
         const job = await db.getJobById(assignment.jobId);
         if (job) {
@@ -622,13 +673,25 @@ export const jobsRouter = router({
     }),
 
   cancel: staffProcedure
-    .input(z.object({ id: z.number(), reason: z.string().max(10000).optional() }))
+    .input(z.object({ id: z.number(), reason: z.string().trim().max(10000).optional() }))
     .mutation(async ({ input, ctx }) => {
       try {
         const existingJob = await db.getJobById(input.id);
         if (!existingJob) throw new TRPCError({ code: "NOT_FOUND", message: "Job not found." });
         if (existingJob.status === "closed" || existingJob.status === "cancelled") {
           throw new TRPCError({ code: "BAD_REQUEST", message: `This job is already ${existingJob.status}.` });
+        }
+
+        // A reason is only needed when money has already been paid: it goes to the
+        // admins, who decide about the refund. Otherwise cancelling stays one click.
+        const paidDepositCheck = existingJob.quoteId ? await db.getDepositInvoiceForQuote(existingJob.quoteId) : null;
+        const paidJobInvoiceCheck = await db.getInvoiceByJob(input.id);
+        const somethingPaid = paidDepositCheck?.status === "paid" || paidJobInvoiceCheck?.status === "paid";
+        if (somethingPaid && !input.reason?.trim()) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "A deposit or invoice has already been paid on this job. Write a reason so the admins can decide about the refund.",
+          });
         }
 
         await db.updateJob(input.id, {
@@ -706,6 +769,31 @@ export const jobsRouter = router({
 
         await logAudit({ userId: ctx.user.id, action: "cancel", entityType: "job", entityId: input.id, changes: { reason: input.reason || null }, ipAddress: ctx.req?.ip || null });
 
+        // A deposit has been paid on a job that is now cancelled: an admin or
+        // management user decides whether to refund it. They get a notification
+        // that opens the paid invoice, where "Mark Refunded" is available.
+        try {
+          const paidDeposit = existingJob.quoteId ? await db.getDepositInvoiceForQuote(existingJob.quoteId) : null;
+          const jobInvoice = await db.getInvoiceByJob(input.id);
+          const paidInvoice = paidDeposit?.status === "paid" ? paidDeposit : jobInvoice?.status === "paid" ? jobInvoice : null;
+          if (paidInvoice) {
+            const deciders = (await db.getStaffUsers()).filter((s) => s.role === "admin" || s.role === "management");
+            for (const decider of deciders) {
+              await db.createNotification({
+                userId: decider.id,
+                type: "system",
+                title: `Refund decision needed: job ${existingJob.jobNumber}`,
+                message: `${ctx.user.name || "A staff member"} cancelled this job. $${Number(paidInvoice.totalDue ?? 0).toFixed(2)} was already paid on ${paidInvoice.invoiceNumber}. Reason: ${input.reason || "none given"}. Open the invoice to refund it or keep it.`,
+                relatedEntityType: "invoice",
+                relatedEntityId: paidInvoice.id,
+              });
+            }
+            await logAudit({ userId: ctx.user.id, action: "cancel_with_paid_deposit", entityType: "invoice", entityId: paidInvoice.id, changes: { jobId: input.id, reason: input.reason }, ipAddress: ctx.req?.ip || null });
+          }
+        } catch (notificationError) {
+          console.error("Job was cancelled, but the refund-decision alert could not be created:", notificationError);
+        }
+
         return job;
       } catch (error) {
         if (error instanceof TRPCError) throw error;
@@ -753,6 +841,15 @@ export const jobsRouter = router({
       if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "Job not found." });
       if (["completed", "closed", "cancelled"].includes(job.status)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "This job is already finished — extra work can't be requested on it." });
+      }
+
+      // One request at a time: a second one would silently overwrite the
+      // first request's notes while the customer is still deciding on it.
+      if (job.additionalWorkRequested && !job.additionalWorkApproved && !job.additionalWorkDeclined) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "An extra-work request is already waiting for the customer's answer. Wait for their reply, or ask office staff to follow up.",
+        });
       }
 
       const patch: Record<string, unknown> = {

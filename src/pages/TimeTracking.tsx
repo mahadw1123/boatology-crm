@@ -12,7 +12,10 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { useJobDisplayName } from "@/lib/jobNaming";
 import { Input } from "@/components/ui/input";
-import { Clock, Download, FileText, Pencil, Plus } from "lucide-react";
+import { ArrowRight, Clock, Download, FileText, Pencil, Plus } from "lucide-react";
+import { useLocation } from "wouter";
+import { TechnicianSidebar } from "@/components/TechnicianSidebar";
+import { WorkingNowCard } from "@/components/WorkingNowCard";
 import { useState } from "react";
 import { downloadCSV } from "@/lib/csvExport";
 import { toast } from "sonner";
@@ -54,6 +57,7 @@ const fmtTime = (iso: string | null | undefined) =>
 
 export default function TimeTracking() {
   const { user } = useAuth();
+  const [, navigate] = useLocation();
   const isTechnician = user?.role === "technician";
   const [selectedEmployee, setSelectedEmployee] = useState(isTechnician && user?.employeeId ? String(user.employeeId) : "");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -118,12 +122,20 @@ export default function TimeTracking() {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)]">
+    <div className={isTechnician ? "flex min-h-screen" : "min-h-[calc(100vh-4rem)]"}>
+      {isTechnician && <TechnicianSidebar active="timesheet" />}
+      <div className={isTechnician ? "min-w-0 flex-1 pb-16 md:pb-0 md:pl-56" : ""}>
       <div className="border-b border-border bg-white">
         <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
+          {isTechnician && (
+            <button onClick={() => navigate("/technician-home")} className="mb-3 flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700 md:hidden">
+              <ArrowRight className="h-3.5 w-3.5 rotate-180" />
+              Back to Today
+            </button>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-navy">Time Tracking</h1>
+              <h1 className="text-2xl font-semibold tracking-tight text-navy">{isTechnician ? "My Timesheet" : "Time Tracking"}</h1>
             </div>
             <Clock className="h-8 w-8 text-ink-light" />
           </div>
@@ -131,6 +143,11 @@ export default function TimeTracking() {
       </div>
 
       <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
+        {!isTechnician && (
+          <div className="mb-6">
+            <WorkingNowCard />
+          </div>
+        )}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div className="w-72">
             <label className="block text-sm font-medium text-slate-900">Employee</label>
@@ -290,6 +307,7 @@ export default function TimeTracking() {
         defaultEmployeeId={employeeId || null}
         onSaved={() => timeEntriesQuery.refetch()}
       />
+      </div>
     </div>
   );
 }

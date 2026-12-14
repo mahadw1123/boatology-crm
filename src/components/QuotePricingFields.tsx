@@ -70,8 +70,10 @@ export function QuotePricingFields({
             </SelectContent>
           </Select>
         </div>
+        {/* Discounts are not offered: shown only on older records that already carry one, so they stay readable. */}
+        {value.discountType !== "none" && (
         <div>
-          <label className="block text-xs font-medium text-slate-900">Discount</label>
+          <label className="block text-xs font-medium text-slate-900">Discount (existing)</label>
           <div className="mt-1 flex gap-2">
             <Select value={value.discountType} onValueChange={(v) => onChange({ ...value, discountType: v as QuoteDiscountType })}>
               <SelectTrigger aria-label="Discount" className="h-9 w-28 border-slate-200">
@@ -87,13 +89,14 @@ export function QuotePricingFields({
               type="number"
               step="0.01"
               min="0"
-              disabled={value.discountType === "none"}
+              disabled
               value={value.discountValue}
               onChange={(e) => onChange({ ...value, discountValue: e.target.value })}
               className="h-9 border-slate-200"
             />
           </div>
         </div>
+        )}
         <div>
           <label className="block text-xs font-medium text-slate-900">Payment terms</label>
           <Select value={value.paymentTermsDays} onValueChange={(v) => onChange({ ...value, paymentTermsDays: v })}>

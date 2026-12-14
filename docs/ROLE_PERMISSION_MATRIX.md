@@ -77,6 +77,7 @@ These sit outside the procedure API and are enforced in `server/index.ts`.
 |---|---|---|---|---|---|---|
 | `analytics.businessHealth` | read | — | — | — | yes | yes |
 | `analytics.customerPaymentStatus` | read | — | — | yes | yes | yes |
+| `analytics.dashboardBoard` | read | — | — | yes | yes | yes |
 | `analytics.jobCompletion` | read | — | — | yes | yes | yes |
 | `analytics.jobStats` | read | — | — | yes | yes | yes |
 | `analytics.labourStats` | read | — | — | yes | yes | yes |
@@ -211,6 +212,7 @@ These sit outside the procedure API and are enforced in `server/index.ts`.
 | `invoices.checkStripeStatus` | read | — | — | yes | yes | yes |
 | `invoices.claimReviewDiscount` | write | own only | — | — | — | — |
 | `invoices.createForJob` | write | — | — | yes | yes | yes |
+| `invoices.createManual` | write | — | — | yes | yes | yes |
 | `invoices.createPaymentIntent` | write | own only | — | — | — | — |
 | `invoices.delete` | write | — | — | yes | yes | yes |
 | `invoices.getById` | read | own only | — | yes | yes | yes |
@@ -224,6 +226,7 @@ These sit outside the procedure API and are enforced in `server/index.ts`.
 | `invoices.reconcilePayment` | write | — | — | yes | yes | yes |
 | `invoices.send` | write | — | — | yes | yes | yes |
 | `invoices.syncToXero` | write | — | — | yes | yes | yes |
+| `invoices.update` | write | — | — | yes | yes | yes |
 | `invoices.void` | write | — | — | — | yes | yes |
 | `invoices.xeroPayLink` | read | own only | — | — | — | — |
 
@@ -382,6 +385,7 @@ These sit outside the procedure API and are enforced in `server/index.ts`.
 | `tasks.complete` | write | — | own only | yes | yes | yes |
 | `tasks.create` | write | — | own only | yes | yes | yes |
 | `tasks.delete` | write | — | — | yes | yes | yes |
+| `tasks.listForCustomer` | read | yes | — | — | — | — |
 | `tasks.listForJob` | read | — | own only | yes | yes | yes |
 | `tasks.listForJobs` | read | — | own only | yes | yes | yes |
 | `tasks.myTasks` | read | yes | yes | yes | yes | yes |
@@ -396,6 +400,7 @@ These sit outside the procedure API and are enforced in `server/index.ts`.
 | Procedure | Kind | Customer | Technician | Office | Management | Admin |
 |---|---|---|---|---|---|---|
 | `timeEntries.activeEntry` | read | — | own only | yes | yes | yes |
+| `timeEntries.activeNow` | read | — | — | yes | yes | yes |
 | `timeEntries.clockIn` | write | — | own only | yes | — | yes |
 | `timeEntries.clockOut` | write | — | own only | yes | — | yes |
 | `timeEntries.create` | write | — | own only | yes | — | yes |

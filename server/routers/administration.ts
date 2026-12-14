@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { publicProcedure, protectedProcedure, staffProcedure, adminProcedure, router } from "../_core/trpc";
 import * as db from "../db";
-import { ACCESS_MODULES, ACCESS_ACTIONS, CONFIGURABLE_ROLES, loadAccessRules, sanitizeAccessRules, clearAccessRulesCache } from "../_core/accessControl";
+import { ACCESS_MODULES, ACCESS_ACTIONS, CONFIGURABLE_ROLES, loadAccessRules, loadTechnicianGrants, sanitizeAccessRules, sanitizeTechnicianGrants, clearAccessRulesCache } from "../_core/accessControl";
 import { sendEmail, emailTemplates } from "../_core/email";
 import { getXeroStatus, disconnectXero } from "../_core/xero";
 import { ENV } from "../_core/env";
@@ -17,15 +17,24 @@ export const administrationRouter = router({
   accessRules: adminProcedure.query(async ({ ctx }) => {
     return {
       rules: await loadAccessRules(),
+      technicianGrants: await loadTechnicianGrants(),
       modules: ACCESS_MODULES.map(({ key, label }) => ({ key, label })),
       roles: [...CONFIGURABLE_ROLES],
       actions: [...ACCESS_ACTIONS],
     };
   }),
 
-  saveAccessRules: adminProcedure.input(z.object({ rules: z.record(z.string().max(10000), z.record(z.string().max(10000), z.array(z.string().max(10000)))) })).mutation(async ({ input, ctx }) => {
+  saveAccessRules: adminProcedure.input(z.object({
+    rules: z.record(z.string().max(10000), z.record(z.string().max(10000), z.array(z.string().max(10000)))),
+    technicianGrants: z.record(z.string().max(10000), z.array(z.string().max(10000))).optional(),
+  })).mutation(async ({ input, ctx }) => {
     const clean = sanitizeAccessRules(input.rules);
     await db.upsertSetting("access_rules", JSON.stringify(clean), "Per-role view/add/edit/delete switches");
+    if (input.technicianGrants) {
+      const grants = sanitizeTechnicianGrants(input.technicianGrants);
+      await db.upsertSetting("technician_grants", JSON.stringify(grants), "Extra access granted to technicians");
+      await logAudit({ userId: ctx.user.id, action: "update", entityType: "technician_grants", entityId: null, changes: grants as any, ipAddress: ctx.req?.ip || null });
+    }
     clearAccessRulesCache();
     await logAudit({ userId: ctx.user.id, action: "update", entityType: "access_rules", entityId: null, changes: clean as any, ipAddress: ctx.req?.ip || null });
     return { success: true } as const;

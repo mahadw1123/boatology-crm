@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure, staffProcedure, adminProcedure, router } from "../_core/trpc";
 import * as db from "../db";
+import { logAudit } from "./_shared";
 
 // Technicians need colleagues' names (assignee labels, timesheets) but not
 // their contact details or HR notes.
@@ -114,9 +115,35 @@ export const employeesRouter = router({
   // time entry, schedule, and audit record attributable to them — the
   // correct response to "this person left", where hard deletion would
   // either be blocked (real history exists) or destroy that history.
-  deactivate: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ input, ctx }) => {
+  deactivate: adminProcedure.input(z.object({ id: z.number(), confirmOpenJobs: z.boolean().optional() })).mutation(async ({ input, ctx }) => {
     const employee = await db.getEmployeeById(input.id);
     if (!employee) throw new TRPCError({ code: "NOT_FOUND" });
+    // Someone leaving must not leave jobs quietly assigned to them.
+    const openJobs = (await db.getJobsForEmployee(input.id)).filter((j) => !["completed", "closed", "cancelled"].includes(j.status));
+    if (openJobs.length > 0 && !input.confirmOpenJobs) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `${employee.name} is still assigned to ${openJobs.length} open job${openJobs.length === 1 ? "" : "s"} (${openJobs.map((j) => j.jobNumber).slice(0, 5).join(", ")}). Reassign them first, or confirm to take ${employee.name} off those jobs and alert the office.`,
+      });
+    }
+    if (openJobs.length > 0) {
+      for (const job of openJobs) {
+        for (const assignment of (await db.getJobAssignments(job.id)).filter((a) => a.employeeId === input.id)) {
+          await db.unassignJobFromEmployee(assignment.id);
+        }
+      }
+      for (const member of await db.getStaffUsers()) {
+        await db.createNotification({
+          userId: member.id,
+          type: "system",
+          title: `${employee.name} removed from ${openJobs.length} job${openJobs.length === 1 ? "" : "s"}`,
+          message: `${employee.name} was deactivated. These jobs now need a technician: ${openJobs.map((j) => j.jobNumber).join(", ")}.`,
+          relatedEntityType: "job",
+          relatedEntityId: openJobs[0].id,
+        });
+      }
+    }
+    await logAudit({ userId: ctx.user.id, action: "deactivate_employee", entityType: "employee", entityId: input.id, changes: { unassignedJobs: openJobs.map((j) => j.jobNumber) } as any, ipAddress: ctx.req?.ip || null });
     await db.deactivateEmployee(input.id);
     const linkedUsers = await db.getUsersByEmployeeId(input.id);
     for (const u of linkedUsers) await db.deactivateUser(u.id);

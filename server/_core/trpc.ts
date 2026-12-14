@@ -4,7 +4,7 @@ import { parse as parseCookieHeader } from "cookie";
 import { COOKIE_NAME } from "@shared/const";
 import { verifySessionToken } from "./auth";
 import * as db from "../db";
-import { isAccessAllowed } from "./accessControl";
+import { isAccessAllowed, isGrantedToTechnician } from "./accessControl";
 import type { User } from "../../drizzle/schema";
 
 export async function createContext({ req, res }: trpcExpress.CreateExpressContextOptions) {
@@ -71,6 +71,12 @@ const isAuthed = middleware(({ ctx, next }) => {
 // Admin-configured per-role view/add/edit/delete switches (Administration →
 // Access). Unconfigured = unchanged behaviour.
 const enforceAccessRules = middleware(async ({ ctx, path, type, next }) => {
+  // A technician an admin has granted this area/action to is treated as office
+  // staff for this one call, so the area works exactly as it does for the
+  // office (all jobs, all employees, and so on) rather than half-working.
+  if (ctx.user && (await isGrantedToTechnician(ctx.user.role, path, type))) {
+    return next({ ctx: { ...ctx, user: { ...ctx.user, role: "office_staff" as User["role"] } } });
+  }
   if (ctx.user && !(await isAccessAllowed(ctx.user.role, path, type))) {
     throw new TRPCError({
       code: "FORBIDDEN",

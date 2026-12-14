@@ -225,6 +225,10 @@ export const jobs = sqliteTable("jobs", {
   // updated yet" Today's Agenda reminder, so approving the work doesn't
   // silently drop the ball on billing for it.
   additionalWorkInvoicedAt: text("additionalWorkInvoicedAt"),
+  // The technician says the work is finished; nothing is told to the customer
+  // until office staff confirm and move the job to "completed".
+  workFinishedAt: text("workFinishedAt"),
+  workFinishedBy: integer("workFinishedBy"),
   documents: text("documents", { mode: "json" }).default(sql`'[]'`),
   xeroInvoiceRef: text("xeroInvoiceRef"),
   xeroSyncStatus: text("xeroSyncStatus", { enum: ["not_synced", "syncing", "synced", "failed"] }).default("not_synced").notNull(),
