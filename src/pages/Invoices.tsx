@@ -372,7 +372,7 @@ export default function Invoices() {
 function RecordPaymentDialog({ invoice, onOpenChange }: { invoice: any; onOpenChange: (open: boolean) => void }) {
   const utils = trpc.useUtils();
   const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState<"bank_transfer" | "manual">("bank_transfer");
+  const method = "bank_transfer" as const;
 
   useEffect(() => {
     if (invoice) setAmount(invoice.totalDue.toFixed(2));
@@ -412,17 +412,6 @@ function RecordPaymentDialog({ invoice, onOpenChange }: { invoice: any; onOpenCh
           <div>
             <label className="block text-sm font-medium text-slate-900">Amount Received</label>
             <Input aria-label="Amount Received" type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-1 border-slate-200" />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-900">Method</label>
-            <div className="mt-1 flex gap-2">
-              <Button variant={method === "bank_transfer" ? "default" : "outline"} size="sm" className={method === "bank_transfer" ? "bg-navy" : ""} onClick={() => setMethod("bank_transfer")}>
-                Bank Transfer
-              </Button>
-              <Button variant={method === "manual" ? "default" : "outline"} size="sm" className={method === "manual" ? "bg-navy" : ""} onClick={() => setMethod("manual")}>
-                Cash / Other
-              </Button>
-            </div>
           </div>
           {differsFromOwed && (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -533,7 +522,7 @@ function MarkRefundedDialog({ invoice, onOpenChange }: { invoice: any; onOpenCha
         <div className="space-y-4">
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
             This only records that a refund happened — send the actual money back to the customer yourselves
-            (bank transfer or cash) first, then log it here.
+            (by bank transfer) first, then log it here.
           </p>
           <p className="text-sm text-slate-600">
             Paid: <span className="font-semibold text-slate-900">${invoice.totalDue.toFixed(2)}</span>
