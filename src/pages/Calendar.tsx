@@ -84,35 +84,7 @@ export default function Calendar() {
   const [dayViewDate, setDayViewDate] = useState<string | null>(null);
   const [quickViewJobId, setQuickViewJobId] = useState<number | null>(null);
 
-  const notesQuery = trpc.calendarNotes.list.useQuery();
   const utils = trpc.useUtils();
-  const [noteDialogDate, setNoteDialogDate] = useState<string | null>(null);
-  const [noteText, setNoteText] = useState("");
-  const [noteJobId, setNoteJobId] = useState("");
-
-  const createNoteMutation = trpc.calendarNotes.create.useMutation({
-    onSuccess: () => {
-      toast.success("Added to calendar");
-      setNoteDialogDate(null);
-      setNoteText("");
-      setNoteJobId("");
-      utils.calendarNotes.list.invalidate();
-    },
-    onError: (err) => showErrorToast(err),
-  });
-
-  const [deleteNoteTarget, setDeleteNoteTarget] = useState<any>(null);
-  const deleteNoteMutation = trpc.calendarNotes.delete.useMutation({
-    onSuccess: () => {
-      toast.success("Calendar note removed");
-      utils.calendarNotes.list.invalidate();
-      setDeleteNoteTarget(null);
-    },
-    onError: (err) => {
-      showErrorToast(err);
-      setDeleteNoteTarget(null);
-    },
-  });
 
   const jobs = jobsQuery.data || [];
   const calendarEmployees = isTechnician
@@ -179,7 +151,6 @@ export default function Calendar() {
       const date = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
       const dateKey = toDateKey(date);
       const dayJobs = getJobsForDate(date);
-      const dayNotes = (notesQuery.data || []).filter((n: any) => n.date === dateKey);
       const dayAppointments = (schedulesQuery.data || []).filter((s: any) => s.scheduledDate === dateKey);
       const isToday = date.toDateString() === new Date().toDateString();
       const weather = weatherByDate.get(dateKey);
@@ -188,7 +159,7 @@ export default function Calendar() {
         <div
           key={day}
           onClick={() => setDayViewDate(dateKey)}
-          className={`group min-h-24 cursor-pointer border border-slate-200 p-2 hover:bg-slate-50 ${isToday ? "bg-blue-50" : "bg-white"}`}
+          className={`group min-h-24 cursor-pointer border border-slate-200 p-2 hover:bg-slate-50 ${isTechnician ? "" : "lg:min-h-0 lg:overflow-hidden lg:p-1.5"} ${isToday ? "bg-blue-50" : "bg-white"}`}
         >
           <div className="flex items-center justify-between">
             <div className={`text-sm font-medium ${isToday ? "text-blue-600" : "text-slate-900"}`}>{day}</div>
@@ -197,19 +168,6 @@ export default function Calendar() {
                 <div className="flex items-center gap-0.5" title={`${weather.condition}, ${weather.rainChancePercent}% rain`}>
                   <WeatherIcon rainChancePercent={weather.rainChancePercent} />
                 </div>
-              )}
-              {canManageCalendar && (
-                <button aria-label="Add a note to this day"
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setNoteDialogDate(dateKey);
-                  }}
-                  className="rounded p-0.5 text-slate-300 opacity-0 hover:bg-slate-100 hover:text-slate-600 group-hover:opacity-100"
-                  title="Add a note to this day"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
               )}
             </div>
           </div>
@@ -233,27 +191,6 @@ export default function Calendar() {
                 {dayAppointments.length} appointment{dayAppointments.length > 1 ? "s" : ""}
               </div>
             )}
-            {dayNotes.map((note: any) => (
-              <div
-                key={note.id}
-                className="group/note flex items-start gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800"
-              >
-                <StickyNote className="mt-0.5 h-2.5 w-2.5 shrink-0" />
-                <span className="flex-1 truncate">{note.text}</span>
-                {canManageCalendar && (
-                  <button aria-label="Close"
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setDeleteNoteTarget(note);
-                    }}
-                    className="shrink-0 opacity-0 hover:text-red-600 group-hover/note:opacity-100"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                )}
-              </div>
-            ))}
           </div>
         </div>
       );
@@ -321,12 +258,12 @@ export default function Calendar() {
   });
 
   return (
-    <div className={isTechnician ? "flex min-h-[calc(100vh-4rem)]" : "min-h-[calc(100vh-4rem)]"}>
+    <div className={isTechnician ? "flex min-h-[calc(100vh-4rem)]" : "min-h-[calc(100vh-4rem)] lg:flex lg:h-[calc(100vh-4rem)] lg:flex-col lg:overflow-hidden"}>
       {isTechnician && <TechnicianSidebar active="calendar" onMaterialsClick={() => setMaterialsOpen(true)} />}
-      <div className={isTechnician ? "flex-1 pb-16 md:pb-0 md:pl-56" : ""}>
+      <div className={isTechnician ? "flex-1 pb-16 md:pb-0 md:pl-56" : "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"}>
       {/* Header */}
-      <div className="border-b border-border bg-white">
-        <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
+      <div className="border-b border-border bg-white lg:shrink-0">
+        <div className={isTechnician ? "mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6" : "w-full px-4 py-2 sm:px-6"}>
           {isTechnician && (
             <button
               onClick={() => navigate("/technician-home")}
@@ -340,13 +277,13 @@ export default function Calendar() {
             <div>
               <h1 className="text-2xl font-semibold tracking-tight text-navy">Calendar</h1>
             </div>
-            <CalendarIcon className="h-8 w-8 text-ink-light" />
+            <CalendarIcon className={isTechnician ? "h-8 w-8 text-ink-light" : "h-5 w-5 text-ink-light"} />
           </div>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
+      <div className={isTechnician ? "mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6" : "flex w-full flex-col px-4 py-2 sm:px-6 lg:min-h-0 lg:flex-1"}>
         {isTechnician && !user?.employeeId && (
           <Card className="mb-6 border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-medium">Your technician account is not linked to an employee record.</p>
@@ -364,45 +301,39 @@ export default function Calendar() {
         {/* Team workload is an office/management view. Technicians only see
             their own assigned workload and schedule below. */}
         {!isTechnician && (
-          <Card className="mb-6">
-            <div className="border-b border-slate-200 px-6 py-4">
-              <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+          <Card className="mb-2 lg:shrink-0">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <h2 className="mr-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                 <Users className="h-4 w-4 text-ink-light" />
                 Technician Workload
               </h2>
-            </div>
-            <div className="p-6">
               {employeesQuery.isLoading ? (
-                <div className="h-12 skeleton" />
+                <div className="h-6 w-40 skeleton" />
               ) : calendarEmployees.length === 0 ? (
                 <p className="text-sm text-slate-500">No technicians added yet.</p>
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
-                  {calendarEmployees.map((emp: any) => (
-                    <div
-                      key={emp.id}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 p-3"
-                    >
-                      <span className="text-sm font-medium text-slate-900">{emp.name}</span>
-                      <Badge className="border-0 bg-navy text-white">{emp.activeJobCount} {emp.activeJobCount === 1 ? "job" : "jobs"}</Badge>
-                    </div>
-                  ))}
-                </div>
+                calendarEmployees.map((emp: any) => (
+                  <span key={emp.id} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1 text-sm">
+                    <span className="font-medium text-slate-900">{emp.name}</span>
+                    <Badge className="border-0 bg-navy text-white">{emp.activeJobCount} {emp.activeJobCount === 1 ? "job" : "jobs"}</Badge>
+                  </span>
+                ))
               )}
             </div>
           </Card>
         )}
 
-        <Tabs defaultValue="calendar" className="w-full">
+        <Tabs defaultValue="calendar" className={isTechnician ? "w-full" : "w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"}>
           <TabsList className="grid w-full grid-cols-2 sm:w-80">
             <TabsTrigger value="calendar">Calendar</TabsTrigger>
             <TabsTrigger value="job-plans">Week's Job Plans</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="calendar" className="mt-4">
+          <TabsContent value="calendar" className={isTechnician ? "mt-4" : "mt-2 lg:min-h-0 lg:flex-1"}>
+        <div className={isTechnician ? "" : "lg:grid lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-3"}>
         {/* 7-Day Weather Strip */}
-        <Card className="mb-6">
-          <div className="border-b border-slate-200 px-6 py-4">
+        <Card className={isTechnician ? "mb-6" : "mb-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mb-0 lg:min-h-0 lg:overflow-y-auto"}>
+          <div className="border-b border-slate-200 px-6 py-4 lg:px-4 lg:py-2">
             <h2 className="font-semibold text-slate-900">Sydney — 7 Day Forecast</h2>
           </div>
           <div className="p-4">
@@ -411,13 +342,13 @@ export default function Calendar() {
             ) : weatherQuery.error ? (
               <p className="text-sm text-red-600">Couldn't load weather data right now.</p>
             ) : (
-              <div className="grid grid-cols-3 gap-3 sm:grid-cols-7">
+              <div className={isTechnician ? "grid grid-cols-3 gap-3 sm:grid-cols-7" : "grid grid-cols-3 gap-2 sm:grid-cols-7 lg:grid-cols-1"}>
                 {(weatherQuery.data || []).slice(0, 7).map((day: DayForecast) => (
-                  <div key={day.date} className="rounded-lg border border-slate-200 p-2 text-center">
+                  <div key={day.date} className={isTechnician ? "rounded-lg border border-slate-200 p-2 text-center" : "rounded-lg border border-slate-200 p-2 text-center lg:flex lg:items-center lg:justify-between lg:gap-2 lg:py-1.5 lg:text-left"}>
                     <p className="text-xs font-medium text-slate-600">
                       {new Date(day.date).toLocaleDateString("en-AU", { weekday: "short" })}
                     </p>
-                    <div className="my-1 flex justify-center">
+                    <div className="my-1 flex justify-center lg:my-0">
                       <WeatherIcon rainChancePercent={day.rainChancePercent} />
                     </div>
                     <p className="text-xs text-slate-900">{Math.round(day.tempMaxC)}°/{Math.round(day.tempMinC)}°</p>
@@ -515,8 +446,8 @@ export default function Calendar() {
         )}
 
         {/* Controls */}
-        <Card className="mb-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <Card className={isTechnician ? "mb-6" : "mb-6 lg:col-start-1 lg:row-start-1 lg:mb-2"}>
+          <div className={isTechnician ? "flex flex-wrap items-center justify-between gap-3 p-4" : "flex flex-wrap items-center justify-between gap-3 p-4 lg:p-2"}>
             <div className="flex flex-wrap items-center gap-2 sm:gap-4">
               <Button aria-label="Previous"
                 variant="outline"
@@ -558,23 +489,25 @@ export default function Calendar() {
         </Card>
 
         {/* Calendar Grid */}
-        <Card className="overflow-hidden">
-          <div className="p-4">
-            <div className="grid grid-cols-7 gap-0 mb-2">
+        <Card className={isTechnician ? "overflow-hidden" : "overflow-hidden lg:col-start-1 lg:row-start-2 lg:flex lg:min-h-0 lg:flex-col"}>
+          <div className={isTechnician ? "p-4" : "p-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:p-2"}>
+            <div className="grid grid-cols-7 gap-0 mb-2 lg:mb-0 lg:shrink-0">
               {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
                 <div key={day} className="p-2 text-center text-sm font-semibold text-slate-900">
                   {day}
                 </div>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-0 border border-slate-200">{renderMonthView()}</div>
+            <div className={isTechnician ? "grid grid-cols-7 gap-0 border border-slate-200" : "grid grid-cols-7 gap-0 border border-slate-200 lg:min-h-0 lg:flex-1 lg:auto-rows-fr"}>{renderMonthView()}</div>
           </div>
         </Card>
+        </div>
           </TabsContent>
 
-          <TabsContent value="job-plans" className="mt-4">
+          <TabsContent value="job-plans" className={isTechnician ? "mt-4" : "mt-2 lg:min-h-0 lg:flex-1 lg:overflow-hidden"}>
+        <div className={isTechnician ? "" : "lg:grid lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-3"}>
         {/* Day-by-day job plans for the week ahead */}
-        <div>
+        <div className={isTechnician ? "" : "lg:min-h-0 lg:overflow-y-auto"}>
           <div className="mb-1 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-slate-900">This Week's Job Plans</h2>
             {!addJobPickerOpen && (
@@ -750,7 +683,7 @@ export default function Calendar() {
         </div>
 
         {/* Upcoming Jobs */}
-        <div className="mt-8">
+        <div className={isTechnician ? "mt-8" : "mt-8 lg:mt-0 lg:min-h-0 lg:overflow-y-auto"}>
           <h2 className="text-lg font-semibold text-slate-900 mb-4">Upcoming Jobs</h2>
           <div className="space-y-3">
             {jobs
@@ -770,6 +703,7 @@ export default function Calendar() {
               ))}
           </div>
         </div>
+        </div>
           </TabsContent>
         </Tabs>
       </div>
@@ -780,70 +714,6 @@ export default function Calendar() {
           <MaterialsPanel />
         </DialogContent>
       </Dialog>
-
-      <Dialog open={!!noteDialogDate} onOpenChange={(open) => !open && setNoteDialogDate(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              Add to {noteDialogDate ? new Date(noteDialogDate).toLocaleDateString("en-AU", { weekday: "long", month: "long", day: "numeric" }) : ""}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-900">Note</label>
-              <Textarea aria-label="Note"
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                placeholder="What needs to happen this day..."
-                rows={3}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-900">Link to a job (optional)</label>
-              <Select value={noteJobId} onValueChange={setNoteJobId}>
-                <SelectTrigger aria-label="Link to a job (optional)">
-                  <SelectValue placeholder="No specific job" />
-                </SelectTrigger>
-                <SelectContent>
-                  {jobs.map((job: any) => (
-                    <SelectItem key={job.id} value={job.id.toString()}>
-                      {getDisplayName(job)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setNoteDialogDate(null)}>
-              Cancel
-            </Button>
-            <Button
-              className="bg-navy hover:bg-navy-700"
-              disabled={!noteText.trim() || createNoteMutation.isPending}
-              onClick={() =>
-                noteDialogDate &&
-                createNoteMutation.mutate({
-                  date: noteDialogDate,
-                  text: noteText.trim(),
-                  jobId: noteJobId ? parseInt(noteJobId) : undefined,
-                })
-              }
-            >
-              Add
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <DeleteConfirmDialog
-        open={!!deleteNoteTarget}
-        onOpenChange={(open) => !open && setDeleteNoteTarget(null)}
-        title="Remove this note?"
-        description={`"${deleteNoteTarget?.text}" will be removed from the calendar. This can't be undone.`}
-        onConfirm={() => deleteNoteTarget && deleteNoteMutation.mutate({ id: deleteNoteTarget.id })}
-        isPending={deleteNoteMutation.isPending}
-      />
 
       <DeleteConfirmDialog
         open={!!deletePlanEntryTarget}

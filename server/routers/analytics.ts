@@ -249,7 +249,7 @@ export const analyticsRouter = router({
       const todayStr = new Date().toISOString().slice(0, 10);
       const days = Array.from({ length: 7 }, (_, i) => new Date(Date.now() + i * 86400000).toISOString().slice(0, 10));
 
-      const [jobs, vessels, technicians, assignments, schedules, messages, invoices] = await Promise.all([
+      const [jobs, vessels, technicians, assignments, schedules, messages, invoices, materialReqs] = await Promise.all([
         db.getJobs(),
         db.getVessels(),
         db.getEmployees("technician"),
@@ -257,11 +257,12 @@ export const analyticsRouter = router({
         db.getSchedules(),
         db.getCustomerMessages(),
         db.getAllInvoices(),
+        db.getMaterialRequests(),
       ]);
       const vesselName = new Map(vessels.map((v) => [v.id, v.name]));
       const employeeName = new Map(technicians.map((t) => [t.id, t.name]));
 
-      const openJobs = jobs.filter((j) => j.status !== "closed" && j.status !== "cancelled");
+      const openJobs = jobs.filter((j) => j.status !== "closed" && j.status !== "cancelled" && j.status !== "completed");
       const tasks = await db.getTasksForJobs(openJobs.map((j) => j.id));
       const tasksByJob = new Map<number, { done: number; total: number }>();
       for (const t of tasks) {
@@ -314,9 +315,18 @@ export const analyticsRouter = router({
           .reduce((sum, i) => sum + (i.totalDue || 0), 0),
       }));
 
+      const jobNumberLookup = new Map(jobs.map((j) => [j.id, j.jobNumber]));
+      const stockRequests = materialReqs
+        .filter((r) => r.status === "pending")
+        .slice(0, 5)
+        .map((r) => ({ id: r.id, name: r.materialName, quantity: r.quantity, urgency: r.urgency, jobId: r.jobId, jobNumber: jobNumberLookup.get(r.jobId) || null }));
+      const stockRequestCount = materialReqs.filter((r) => r.status === "pending").length;
+
       return {
         milestones,
         timeline,
+        stockRequests,
+        stockRequestCount,
         paidByMonth,
         counts: {
           awaitingConfirmation: openJobs.filter((j) => j.workFinishedAt && j.status !== "completed").length,

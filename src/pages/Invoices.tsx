@@ -90,7 +90,6 @@ export default function Invoices() {
   });
 
   const [recordPaymentTarget, setRecordPaymentTarget] = useState<any>(null);
-  const [stripeCheckTarget, setStripeCheckTarget] = useState<any>(null);
   const [voidTarget, setVoidTarget] = useState<any>(null);
   const [refundTarget, setRefundTarget] = useState<any>(null);
 
@@ -305,16 +304,6 @@ export default function Invoices() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="text-blue-700 hover:bg-blue-50"
-                              onClick={() => setStripeCheckTarget(inv)}
-                            >
-                              Check Stripe Status
-                            </Button>
-                          )}
-                          {!["paid", "void", "refunded", "reversed"].includes(inv.status) && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
                               className="text-emerald-700 hover:bg-emerald-50"
                               onClick={() => setRecordPaymentTarget(inv)}
                             >
@@ -374,74 +363,9 @@ export default function Invoices() {
       />
 
       <RecordPaymentDialog invoice={recordPaymentTarget} onOpenChange={(open) => !open && setRecordPaymentTarget(null)} />
-      <StripeStatusDialog invoice={stripeCheckTarget} onOpenChange={(open) => !open && setStripeCheckTarget(null)} />
       <VoidInvoiceDialog invoice={voidTarget} onOpenChange={(open) => !open && setVoidTarget(null)} />
       <MarkRefundedDialog invoice={refundTarget} onOpenChange={(open) => !open && setRefundTarget(null)} />
     </div>
-  );
-}
-
-function StripeStatusDialog({ invoice, onOpenChange }: { invoice: any; onOpenChange: (open: boolean) => void }) {
-  const utils = trpc.useUtils();
-  const statusQuery = trpc.invoices.checkStripeStatus.useQuery(
-    { invoiceId: invoice?.id },
-    { enabled: !!invoice }
-  );
-  const reconcileMutation = trpc.invoices.reconcilePayment.useMutation({
-    onSuccess: () => {
-      toast.success("Invoice marked paid from Stripe's record.");
-      utils.invoices.listAll.invalidate();
-      onOpenChange(false);
-    },
-    onError: (err) => showErrorToast(err),
-  });
-
-  if (!invoice) return null;
-  const check = statusQuery.data as any;
-
-  return (
-    <Dialog open={!!invoice} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Stripe Payment Status — {invoice.invoiceNumber}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          {statusQuery.isLoading ? (
-            <p className="text-sm text-slate-500">Checking Stripe...</p>
-          ) : !check?.checked ? (
-            <p className="text-sm text-slate-600">{check?.detail || "Could not check Stripe status."}</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4">
-                <div>
-                  <p className="text-xs font-medium text-slate-500">Boatology</p>
-                  <p className="text-sm font-semibold text-slate-900">{check.boatologyStatus}</p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-slate-500">Stripe</p>
-                  <p className="text-sm font-semibold text-slate-900">{check.stripeStatus}</p>
-                </div>
-              </div>
-              <p className={`text-sm ${check.mismatch ? "text-amber-700" : "text-emerald-700"}`}>{check.detail}</p>
-            </>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-          {check?.canReconcile && (
-            <Button
-              className="bg-navy hover:bg-navy-700"
-              disabled={reconcileMutation.isPending}
-              onClick={() => reconcileMutation.mutate({ invoiceId: invoice.id })}
-            >
-              {reconcileMutation.isPending ? "Reconciling..." : "Reconcile Payment"}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -609,7 +533,7 @@ function MarkRefundedDialog({ invoice, onOpenChange }: { invoice: any; onOpenCha
         <div className="space-y-4">
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
             This only records that a refund happened — send the actual money back to the customer yourselves
-            (bank transfer, Stripe dashboard, or cash) first, then log it here.
+            (bank transfer or cash) first, then log it here.
           </p>
           <p className="text-sm text-slate-600">
             Paid: <span className="font-semibold text-slate-900">${invoice.totalDue.toFixed(2)}</span>

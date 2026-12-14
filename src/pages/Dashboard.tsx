@@ -183,6 +183,8 @@ export default function Dashboard() {
     : "";
 
   const goJobsFiltered = () => navigate("/jobs");
+  const stockAttention =
+    (summary?.stockShortages ?? 0) + (board?.stockRequestCount ?? 0) + (board?.counts.unreadMessages ?? 0) + (board?.counts.extraWorkPending ?? 0);
 
   return (
     <div ref={todaySectionRef} className="min-h-[calc(100vh-4rem)] lg:flex lg:h-[calc(100vh-4rem)] lg:flex-col lg:overflow-hidden">
@@ -234,21 +236,21 @@ export default function Dashboard() {
           />
         </div>
 
-        <div className="mt-3 grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
+        <div className="mt-3 grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.1fr)]">
           {/* Today's agenda: biggest panel, two columns by two rows */}
           <div className="lg:col-span-2 lg:row-span-2 lg:min-h-0 [&>div]:h-full">
             <DailyAgendaPanel />
           </div>
 
-          <Panel title="Job progress" badge={`${jobCounts.inProgress} active`} onClick={() => navigate("/jobs")}>
-            <CountRow label="Scheduled" value={jobCounts.scheduled} onClick={goJobsFiltered} />
-            <CountRow label="In progress" value={jobCounts.inProgress} onClick={goJobsFiltered} />
-            <CountRow label="Waiting" value={jobCounts.waiting} onClick={goJobsFiltered} />
-            <CountRow label="Confirm finished" value={board?.counts.awaitingConfirmation ?? "—"} tone={board && board.counts.awaitingConfirmation > 0 ? "warn" : undefined} onClick={goJobsFiltered} />
-            <CountRow label="Completed" value={jobCounts.completed} onClick={goJobsFiltered} />
+          <Panel title="Job progress" badge={`${jobCounts.inProgress} active`} tone="info" onClick={() => navigate("/jobs")}>
+            <CountRow dot="muted" label="Scheduled" value={jobCounts.scheduled} onClick={goJobsFiltered} />
+            <CountRow dot="info" label="In progress" value={jobCounts.inProgress} onClick={goJobsFiltered} />
+            <CountRow dot="warn" label="Waiting" value={jobCounts.waiting} onClick={goJobsFiltered} />
+            <CountRow dot="bad" label="Confirm finished" value={board?.counts.awaitingConfirmation ?? "—"} tone={board && board.counts.awaitingConfirmation > 0 ? "warn" : undefined} onClick={goJobsFiltered} />
+            <CountRow dot="good" label="Completed" value={jobCounts.completed} onClick={goJobsFiltered} />
           </Panel>
 
-          <Panel title="Money" badge={`$${moneyTotal.toFixed(0)}`} onClick={() => navigate("/invoices")}>
+          <Panel title="Money" badge={`$${moneyTotal.toFixed(0)}`} tone="info" onClick={() => navigate("/invoices")}>
             <div className="mb-1.5 mt-0.5 flex h-1.5 overflow-hidden rounded-full bg-slate-100">
               {moneyTotal > 0 && (
                 <>
@@ -258,50 +260,62 @@ export default function Dashboard() {
                 </>
               )}
             </div>
-            <CountRow label="Draft, not sent" value={`$${draftTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
-            <CountRow label="Owed to us" value={`$${owedTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
-            <CountRow label="Paid this month" value={`$${invoiceStats.paidTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
-            <CountRow label="Overdue" value={`$${overdueInvoices.total.toFixed(0)}`} tone={overdueInvoices.count > 0 ? "bad" : undefined} onClick={() => navigate("/invoices")} />
+            <CountRow dot="warn" label="Draft, not sent" value={`$${draftTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
+            <CountRow dot="info" label="Owed to us" value={`$${owedTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
+            <CountRow dot="good" label="Paid this month" value={`$${invoiceStats.paidTotal.toFixed(0)}`} onClick={() => navigate("/invoices")} />
+            <CountRow dot="bad" label="Overdue" value={`$${overdueInvoices.total.toFixed(0)}`} tone={overdueInvoices.count > 0 ? "bad" : undefined} onClick={() => navigate("/invoices")} />
           </Panel>
 
-          <Panel title="Task centre" badge={`${taskCentreStats.total} open`} onClick={() => navigate("/task-centre")}>
-            <CountRow label="Unassigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.unassigned} tone={taskCentreStats.unassigned > 0 ? "warn" : undefined} onClick={() => navigate("/task-centre")} />
-            <CountRow label="Assigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.assigned} onClick={() => navigate("/task-centre")} />
+          <Panel title="Task centre" badge={`${taskCentreStats.total} open`} tone={taskCentreStats.unassigned > 0 ? "warn" : "good"} onClick={() => navigate("/task-centre")}>
+            <CountRow dot="warn" label="Unassigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.unassigned} tone={taskCentreStats.unassigned > 0 ? "warn" : undefined} onClick={() => navigate("/task-centre")} />
+            <CountRow dot="good" label="Assigned" value={staffTasksQuery.isLoading ? "—" : taskCentreStats.assigned} onClick={() => navigate("/task-centre")} />
           </Panel>
 
-          <Panel title="Team" badge={`${summary?.techniciansAvailable ?? "—"} free`} onClick={() => navigate("/employees")}>
+          <Panel title="Team" badge={`${summary?.techniciansAvailable ?? "—"} free`} tone="good" onClick={() => navigate("/employees")}>
             {(techJobCountsQuery.data || []).length === 0 ? (
               <p className="text-xs text-slate-500">No technicians yet.</p>
             ) : (
               (techJobCountsQuery.data || []).slice(0, 5).map((emp: any) => (
-                <CountRow
+                <button
                   key={emp.id}
-                  label={emp.name}
-                  value={clockedInIds.has(emp.id) ? "Working" : emp.activeJobCount > 0 ? "Has jobs" : "Free"}
-                  onClick={() => navigate("/employees")}
-                />
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); navigate("/employees"); }}
+                  className="flex w-full items-center justify-between rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50 xl:py-1 xl:text-sm"
+                >
+                  <span className="truncate text-slate-600">{emp.name}</span>
+                  <TeamStatus state={clockedInIds.has(emp.id) ? "working" : emp.activeJobCount > 0 ? "jobs" : "free"} />
+                </button>
               ))
             )}
           </Panel>
 
           {/* Milestones: every open job, who, due date, status, progress */}
-          <Panel className="lg:col-span-2" title="Milestones" badge="all jobs" onClick={() => navigate("/jobs")}>
+          <Panel className="lg:col-span-2" title="Milestones" badge="all jobs" tone="info" onClick={() => navigate("/jobs")}>
             {!board ? (
               <p className="text-xs text-slate-500">Loading…</p>
             ) : board.milestones.length === 0 ? (
               <p className="text-xs text-slate-500">No open jobs.</p>
             ) : (
               <div className="space-y-0.5">
+                <div className="grid grid-cols-[1.4fr_1.5fr_0.9fr_1fr_28px] gap-2 border-b border-slate-100 px-1 pb-0.5 text-[10px] uppercase tracking-wide text-slate-400 xl:text-xs">
+                  <span>Job</span>
+                  <span>Technician</span>
+                  <span>Due</span>
+                  <span>Status</span>
+                  <span className="text-right">Done</span>
+                </div>
                 {board.milestones.slice(0, 5).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={(e) => { e.stopPropagation(); navigate(`/jobs/${m.id}`); }}
-                    className="grid w-full grid-cols-[1.6fr_1fr_0.8fr_1fr_28px] items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-slate-50 xl:text-sm"
+                    className="grid w-full grid-cols-[1.4fr_1.5fr_0.9fr_1fr_28px] items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-slate-50 xl:text-sm"
                   >
                     <span className="truncate font-medium text-slate-900">{m.jobNumber}{m.boat ? ` · ${m.boat}` : ""}</span>
-                    <span className="truncate text-slate-500">{m.who.length ? m.who.join(", ") : "Unassigned"}</span>
-                    <span className="text-slate-500">{m.dueDate ? new Date(m.dueDate).toLocaleDateString("en-AU", { day: "numeric", month: "short" }) : "No date"}</span>
+                    <span className={`truncate ${m.who.length ? "text-slate-700" : "text-amber-600"}`} title={m.who.join(", ")}>{m.who.length ? m.who.join(", ") : "Unassigned"}</span>
+                    <span className={m.dueDate && m.dueDate < today ? "font-medium text-red-600" : m.dueDate === today ? "font-medium text-amber-600" : "text-slate-500"}>
+                      {m.dueDate ? new Date(m.dueDate + "T12:00:00").toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" }) : "No date"}
+                    </span>
                     <span><StatusPill status={m.workFinished ? "confirm" : m.status} /></span>
                     <ProgressPie percent={m.progress} status={m.status} />
                   </button>
@@ -314,7 +328,7 @@ export default function Dashboard() {
           </Panel>
 
           {/* Timeline: next 7 days per technician */}
-          <Panel className="lg:col-span-2" title="Timeline, next 7 days" badge={board ? `${board.timeline.entries.length} booked` : ""} onClick={() => navigate("/calendar")}>
+          <Panel className="lg:col-span-2" title="Timeline, next 7 days" badge={board ? `${board.timeline.entries.length} booked` : ""} tone="info" onClick={() => navigate("/calendar")}>
             {!board ? (
               <p className="text-xs text-slate-500">Loading…</p>
             ) : board.timeline.technicians.length === 0 ? (
@@ -335,7 +349,7 @@ export default function Dashboard() {
           </Panel>
 
           {/* Technician job completion */}
-          <Panel className="lg:col-span-2" title="Technician job completion" badge="last 30 days" onClick={() => navigate("/employees")}>
+          <Panel className="lg:col-span-2" title="Technician job completion" badge="last 30 days" tone="good" onClick={() => navigate("/employees")}>
             {techJobCountsQuery.isLoading ? (
               <p className="text-xs text-slate-500">Loading…</p>
             ) : technicianProgress.length === 0 ? (
@@ -355,10 +369,27 @@ export default function Dashboard() {
             )}
           </Panel>
 
-          <Panel title="Stock and customers" badge={summary && summary.stockShortages === 0 && (board?.counts.unreadMessages ?? 0) === 0 ? "ok" : ""} onClick={() => navigate("/materials")}>
-            <CountRow label="Stock shortages" value={summary?.stockShortages ?? "—"} tone={summary && summary.stockShortages > 0 ? "bad" : undefined} onClick={() => navigate("/materials")} />
-            <CountRow label="Unread messages" value={board?.counts.unreadMessages ?? "—"} tone={board && board.counts.unreadMessages > 0 ? "warn" : undefined} onClick={() => navigate("/customers")} />
-            <CountRow label="Extra work waiting" value={board?.counts.extraWorkPending ?? "—"} tone={board && board.counts.extraWorkPending > 0 ? "warn" : undefined} onClick={() => navigate("/jobs")} />
+          <Panel
+            title="Stock and customers"
+            badge={stockAttention === 0 ? "ok" : `${stockAttention} to check`}
+            tone={summary && summary.stockShortages > 0 ? "bad" : stockAttention > 0 ? "warn" : "good"}
+            onClick={() => navigate("/materials")}
+          >
+            <CountRow dot="bad" label="Stock shortages" value={summary?.stockShortages ?? "—"} tone={summary && summary.stockShortages > 0 ? "bad" : undefined} onClick={() => navigate("/materials")} />
+            <CountRow dot="warn" label="Stock requests" value={board?.stockRequestCount ?? "—"} tone={board && board.stockRequestCount > 0 ? "warn" : undefined} onClick={() => navigate("/materials")} />
+            {(board?.stockRequests || []).slice(0, 3).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={(e) => { e.stopPropagation(); navigate(r.jobId ? `/jobs/${r.jobId}` : "/materials"); }}
+                className="flex w-full items-center justify-between rounded py-0.5 pl-5 pr-1 text-left text-[11px] text-slate-500 hover:bg-slate-50 xl:text-xs"
+              >
+                <span className="truncate">{r.name} × {r.quantity}</span>
+                <span className={`ml-2 shrink-0 ${r.urgency === "urgent" || r.urgency === "high" ? "text-red-600" : ""}`}>{r.jobNumber || ""}</span>
+              </button>
+            ))}
+            <CountRow dot="info" label="Unread messages" value={board?.counts.unreadMessages ?? "—"} tone={board && board.counts.unreadMessages > 0 ? "warn" : undefined} onClick={() => navigate("/customers")} />
+            <CountRow dot="warn" label="Extra work waiting" value={board?.counts.extraWorkPending ?? "—"} tone={board && board.counts.extraWorkPending > 0 ? "warn" : undefined} onClick={() => navigate("/jobs")} />
           </Panel>
 
           <Panel title="Recent activity" onClick={() => navigate("/administration")}>
@@ -388,6 +419,20 @@ export default function Dashboard() {
   );
 }
 
+function TeamStatus({ state }: { state: "free" | "jobs" | "working" }) {
+  const map = {
+    free: { label: "Free", tone: "good" as Tone },
+    jobs: { label: "Has jobs", tone: "warn" as Tone },
+    working: { label: "Working", tone: "info" as Tone },
+  }[state];
+  return (
+    <span className={`ml-2 inline-flex shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium xl:text-xs ${TONE_BADGE[map.tone]}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${TONE_DOT[map.tone]}`} />
+      {map.label}
+    </span>
+  );
+}
+
 function timeAgo(iso: string) {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   if (minutes < 60) return `${minutes}m`;
@@ -395,19 +440,40 @@ function timeAgo(iso: string) {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
-function Panel({ title, badge, onClick, className = "", children }: { title: string; badge?: string; onClick?: () => void; className?: string; children: React.ReactNode }) {
+type Tone = "good" | "warn" | "bad" | "info" | "muted";
+const TONE_BADGE: Record<Tone, string> = {
+  good: "bg-emerald-100 text-emerald-700",
+  warn: "bg-amber-100 text-amber-700",
+  bad: "bg-red-100 text-red-700",
+  info: "bg-blue-100 text-blue-700",
+  muted: "bg-slate-100 text-slate-600",
+};
+const TONE_DOT: Record<Tone, string> = {
+  good: "bg-emerald-500",
+  warn: "bg-amber-500",
+  bad: "bg-red-500",
+  info: "bg-blue-500",
+  muted: "bg-slate-400",
+};
+
+function Panel({ title, badge, tone = "muted", onClick, className = "", children }: { title: string; badge?: string; tone?: Tone; onClick?: () => void; className?: string; children: React.ReactNode }) {
   return (
     <Card className={`${onClick ? "cursor-pointer transition-shadow hover:shadow-cardHover" : ""} lg:flex lg:h-full lg:min-h-0 lg:flex-col ${className}`} onClick={onClick}>
       <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2">
         <h2 className="text-xs font-semibold text-slate-700 xl:text-sm">{title}</h2>
-        {badge ? <span className="rounded-full bg-slate-100 px-2 text-[11px] text-slate-600">{badge}</span> : null}
+        {badge ? (
+          <span className={`inline-flex items-center gap-1 rounded-full px-2 text-[11px] xl:text-xs ${TONE_BADGE[tone]}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${TONE_DOT[tone]}`} />
+            {badge}
+          </span>
+        ) : null}
       </div>
       <div className="px-3 pb-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{children}</div>
     </Card>
   );
 }
 
-function CountRow({ label, value, tone, onClick }: { label: string; value: number | string; tone?: "warn" | "bad"; onClick?: () => void }) {
+function CountRow({ label, value, tone, dot, onClick }: { label: string; value: number | string; tone?: "warn" | "bad"; dot?: Tone; onClick?: () => void }) {
   const color = tone === "bad" ? "text-red-600" : tone === "warn" ? "text-amber-600" : "text-slate-900";
   return (
     <button
@@ -415,7 +481,10 @@ function CountRow({ label, value, tone, onClick }: { label: string; value: numbe
       onClick={(e) => { e.stopPropagation(); onClick?.(); }}
       className="flex w-full items-center justify-between rounded px-1 py-0.5 text-left text-xs hover:bg-slate-50 xl:py-1 xl:text-sm"
     >
-      <span className="truncate text-slate-600">{label}</span>
+      <span className="flex min-w-0 items-center gap-1.5 text-slate-600">
+        {dot ? <span className={`h-2 w-2 shrink-0 rounded-full ${TONE_DOT[dot]}`} /> : null}
+        <span className="truncate">{label}</span>
+      </span>
       <span className={`ml-2 shrink-0 font-semibold ${color}`}>{value}</span>
     </button>
   );
